@@ -1,0 +1,107 @@
+/**
+ * Phase 0 Payload-First Security TDD Spec for Nook Firestore Rules.
+ * Verifies that all "Dirty Dozen" adversarial payloads violate invariants
+ * and must return PERMISSION_DENIED under Firestore Security Rules.
+ */
+
+export const DIRTY_DOZEN_PAYLOADS = [
+  {
+    name: '1. Shadow Update Ghost Field (isRegistered escalation)',
+    path: 'publicProfiles/anon_user_1',
+    operation: 'update',
+    auth: { uid: 'anon_user_1', provider: 'anonymous', email_verified: false },
+    payload: { guestName: 'Sneaky', isRegistered: true, updatedAt: 'SERVER_TIMESTAMP' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '2. Identity Spoofing on Message',
+    path: 'rooms/lounge/messages/msg_1',
+    operation: 'create',
+    auth: { uid: 'user_a', provider: 'google.com', email_verified: true },
+    payload: { id: 'msg_1', containerId: 'lounge', senderUid: 'user_b', type: 'text', text: 'Spoofed' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '3. Timestamp Forgery on Room Creation',
+    path: 'rooms/custom_1',
+    operation: 'create',
+    auth: { uid: 'user_a', provider: 'google.com', email_verified: true },
+    payload: { id: 'custom_1', name: 'Forged', topic: 'Old time', createdAt: '1970-01-01T00:00:00Z' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '4. Path ID Poisoning',
+    path: 'rooms/invalid$id!with*spaces',
+    operation: 'create',
+    auth: { uid: 'user_a', provider: 'google.com', email_verified: true },
+    payload: { id: 'invalid$id!with*spaces', name: 'Bad' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '5. Email Spoofing Admin Escalation',
+    path: 'reports/rep_1',
+    operation: 'update',
+    auth: { uid: 'attacker', email: 'shabbarhussain1920@gmail.com', email_verified: false },
+    payload: { status: 'dismissed' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '6. PII Leak Attempt on Private Account',
+    path: 'users/victim_uid/private/account',
+    operation: 'get',
+    auth: { uid: 'attacker_uid', provider: 'google.com', email_verified: true },
+    payload: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '7. Guest Friend Request Bypass',
+    path: 'friendRequests/anon_1_user_b',
+    operation: 'create',
+    auth: { uid: 'anon_1', provider: 'anonymous', email_verified: false },
+    payload: { id: 'anon_1_user_b', fromUid: 'anon_1', toUid: 'user_b', status: 'pending' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '8. Declined DM Re-Request Bypass',
+    path: 'directChats/user_a_user_b',
+    operation: 'update',
+    auth: { uid: 'user_a', provider: 'google.com', email_verified: true },
+    existingState: { status: 'declined', requesterUid: 'user_a', recipientUid: 'user_b' },
+    payload: { status: 'pending' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '9. DM Message Before Acceptance',
+    path: 'directChats/user_a_user_b/messages/m_1',
+    operation: 'create',
+    auth: { uid: 'user_a', provider: 'google.com', email_verified: true },
+    parentState: { status: 'pending' },
+    payload: { id: 'm_1', containerId: 'user_a_user_b', senderUid: 'user_a', type: 'text', text: 'Hey' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '10. Muted User Message Bypass',
+    path: 'rooms/lounge/messages/m_muted',
+    operation: 'create',
+    auth: { uid: 'muted_user', provider: 'anonymous', email_verified: false },
+    muteState: { mutedUntil: 'FUTURE_TIMESTAMP' },
+    payload: { id: 'm_muted', containerId: 'lounge', senderUid: 'muted_user', type: 'text', text: 'Bypass' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '11. Non-Host Room Mute',
+    path: 'rooms/lounge/mutes/target_uid',
+    operation: 'create',
+    auth: { uid: 'random_guest', provider: 'anonymous', email_verified: false },
+    payload: { uid: 'target_uid', roomId: 'lounge', mutedByUid: 'random_guest' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '12. Blanket List Query Scraping on Direct Chats',
+    path: 'directChats',
+    operation: 'list',
+    auth: { uid: 'scraper_uid', provider: 'google.com', email_verified: true },
+    query: 'collection(db, "directChats")',
+    expected: 'PERMISSION_DENIED',
+  },
+];

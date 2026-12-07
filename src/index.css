@@ -1,0 +1,90 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --nook-swatch: #C85A32;
+  --nook-primary: #C1542C;
+  --nook-primary-fg: #FFFFFF;
+  --nook-primary-soft: rgba(193, 84, 44, 0.12);
+  --nook-bg: #FAF5EE;
+  --nook-surface: #FFFFFCF8;
+  --nook-surface-muted: #F3ECE3;
+  --nook-text: #1F1A17;
+  --nook-text-muted: #6A5E56;
+  --nook-border: rgba(31, 26, 23, 0.10);
+  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.dark {
+  --nook-primary: #F58A63;
+  --nook-primary-fg: #171210;
+  --nook-primary-soft: rgba(245, 138, 99, 0.16);
+  --nook-bg: #171210;
+  --nook-surface: #211B18;
+  --nook-surface-muted: #2B231F;
+  --nook-text: #F7F1EC;
+  --nook-text-muted: #B6A9A0;
+  --nook-border: rgba(247, 241, 236, 0.11);
+}
+
+html,
+body {
+  background-color: var(--nook-bg);
+  color: var(--nook-text);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1), color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars for chat stream */
+.nook-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.nook-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.nook-scroll::-webkit-scrollbar-thumb {
+  background: var(--nook-border);
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes gifPulseFloat {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-4px) scale(1.04); }
+}
+
+@keyframes gifWave {
+  0%, 100% { transform: rotate(-4deg) scale(1); }
+  50% { transform: rotate(4deg) scale(1.06); }
+}
+
+.animate-gif-float {
+  animation: gifPulseFloat 2.2s ease-in-out infinite;
+}
+
+.animate-gif-wave {
+  animation: gifWave 1.8s ease-in-out infinite;
+}

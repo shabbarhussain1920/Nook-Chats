@@ -1,0 +1,322 @@
+{
+  "entities": {
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public community identity for a Nook user (strictly zero PII such as email).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guestName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "themeIndex": { "type": "integer" },
+        "photoDataUrl": { "type": "string", "maxLength": 260000 },
+        "isRegistered": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "isOnline": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "guestName", "themeIndex", "isRegistered", "isPublic", "isOnline", "createdAt", "updatedAt"]
+    },
+    "PrivateAccount": {
+      "title": "PrivateAccount",
+      "description": "Owner-only compliance record and private account metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "policyVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "policyAcceptedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "policyVersion", "policyAcceptedAt", "updatedAt"]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "Per-user blocked guest entry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "blockedUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "blockedGuestName": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "blockedUid", "blockedGuestName", "createdAt"]
+    },
+    "CustomSticker": {
+      "title": "CustomSticker",
+      "description": "24-hour user-created badge or photo sticker.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["badge", "photo"] },
+        "shape": { "type": "string", "enum": ["pill", "round", "badge"] },
+        "label": { "type": "string", "maxLength": 24 },
+        "colorHex": { "type": "string", "maxLength": 16 },
+        "imageDataUrl": { "type": "string", "maxLength": 180000 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "kind", "shape", "expiresAt", "createdAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Featured or 24-hour community-created chat room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "topic": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "icon": { "type": "string", "enum": ["chat", "code", "music", "coffee", "sparkles", "sports", "heart"] },
+        "themeIndex": { "type": "integer" },
+        "videoEnabled": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "lastMessagePreview": { "type": "string", "maxLength": 80 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "topic", "icon", "themeIndex", "videoEnabled", "isFeatured", "isActive", "hostUid", "hostName", "createdAt", "updatedAt"]
+    },
+    "RoomMember": {
+      "title": "RoomMember",
+      "description": "Live room presence, typing state, video stage flag, and last read timestamp.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guestName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "themeIndex": { "type": "integer" },
+        "photoDataUrl": { "type": "string", "maxLength": 260000 },
+        "isRegistered": { "type": "boolean" },
+        "isOnline": { "type": "boolean" },
+        "isTyping": { "type": "boolean" },
+        "inVideoStage": { "type": "boolean" },
+        "lastReadAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "roomId", "guestName", "themeIndex", "isRegistered", "isOnline", "isTyping", "inVideoStage", "updatedAt"]
+    },
+    "RoomMute": {
+      "title": "RoomMute",
+      "description": "Temporary room mute issued by a Room Host or Global Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomHostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mutedGuestName": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "mutedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "maxLength": 120 },
+        "mutedUntil": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "roomId", "roomHostUid", "mutedGuestName", "mutedByUid", "mutedUntil", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "24-hour ephemeral message inside a room or direct chat.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "containerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "senderThemeIndex": { "type": "integer" },
+        "senderPhoto": { "type": "string", "maxLength": 260000 },
+        "senderIsRegistered": { "type": "boolean" },
+        "senderIsHost": { "type": "boolean" },
+        "type": { "type": "string", "enum": ["text", "photo", "video", "gif", "sticker"] },
+        "text": { "type": "string", "maxLength": 500 },
+        "mediaUrl": { "type": "string", "maxLength": 750000 },
+        "mediaDurationSec": { "type": "integer" },
+        "gifId": { "type": "string", "maxLength": 40 },
+        "sticker": { "type": "object" },
+        "replyTo": { "type": "object" },
+        "reactions": { "type": "object" },
+        "seenBy": { "type": "object" },
+        "participants": { "type": "array" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "containerId", "senderUid", "senderName", "senderThemeIndex", "senderIsRegistered", "senderIsHost", "type", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "ReadCursors": {
+      "title": "ReadCursors",
+      "description": "Owner-only map of roomId to lastReadAt timestamps.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cursors": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "cursors", "updatedAt"]
+    },
+    "VideoSignal": {
+      "title": "VideoSignal",
+      "description": "WebRTC signaling payload for room video stage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["offer", "answer", "ice"] },
+        "payload": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "fromUid", "toUid", "kind", "payload", "createdAt"]
+    },
+    "DirectChat": {
+      "title": "DirectChat",
+      "description": "1-to-1 private chat thread requiring mutual consent; declined requests permanently lock sender.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participants": { "type": "array" },
+        "requesterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "recipientName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "requesterThemeIndex": { "type": "integer" },
+        "recipientThemeIndex": { "type": "integer" },
+        "requesterPhoto": { "type": "string", "maxLength": 260000 },
+        "recipientPhoto": { "type": "string", "maxLength": 260000 },
+        "status": { "type": "string", "enum": ["pending", "active", "declined"] },
+        "lastMessageText": { "type": "string", "maxLength": 120 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participants", "requesterUid", "recipientUid", "requesterName", "recipientName", "requesterThemeIndex", "recipientThemeIndex", "status", "createdAt", "updatedAt"]
+    },
+    "DirectCall": {
+      "title": "DirectCall",
+      "description": "1-to-1 WebRTC voice or video call signaling session.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "calleeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "mode": { "type": "string", "enum": ["audio", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "connected", "ended", "declined"] },
+        "offer": { "type": "string", "maxLength": 20000 },
+        "answer": { "type": "string", "maxLength": 20000 },
+        "callerCandidates": { "type": "array" },
+        "calleeCandidates": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "chatId", "callerUid", "calleeUid", "callerName", "mode", "status", "createdAt", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Friend request or friendship between two registered Google users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participants": { "type": "array" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "toName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "fromThemeIndex": { "type": "integer" },
+        "toThemeIndex": { "type": "integer" },
+        "fromPhoto": { "type": "string", "maxLength": 260000 },
+        "toPhoto": { "type": "string", "maxLength": 260000 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participants", "fromUid", "toUid", "fromName", "toName", "fromThemeIndex", "toThemeIndex", "status", "createdAt", "updatedAt"]
+    },
+    "ContentReport": {
+      "title": "ContentReport",
+      "description": "Flagged message report for Host and Global Admin moderation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomHostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "messageId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "messageSnippet": { "type": "string", "maxLength": 200 },
+        "reportedUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportedName": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "reason": { "type": "string", "enum": ["Spam", "Harassment", "Inappropriate content", "Hate speech", "Other"] },
+        "details": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "resolutionNote": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "roomHostUid", "messageId", "reportedUid", "reportedName", "reporterUid", "reporterName", "reason", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public community display profile (Guest Name, theme color, optional photo, registered flag). Zero PII."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateAccount" },
+      "description": "Owner-only private compliance acceptance record."
+    },
+    "/users/{userId}/blocked/{blockedUid}": {
+      "schema": { "$ref": "#/entities/BlockedUser" },
+      "description": "Owner-only list of blocked user IDs."
+    },
+    "/users/{userId}/stickers/{stickerId}": {
+      "schema": { "$ref": "#/entities/CustomSticker" },
+      "description": "Owner-only 24-hour custom stickers."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Featured and 24-hour community-created chat rooms."
+    },
+    "/rooms/{roomId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/RoomMember" },
+      "description": "Room presence, typing indicator, video stage status, and read cursor."
+    },
+    "/rooms/{roomId}/mutes/{mutedUid}": {
+      "schema": { "$ref": "#/entities/RoomMute" },
+      "description": "Temporary room mutes managed by the room host or global admin."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "24-hour ephemeral messages inside a chat room."
+    },
+    "/rooms/{roomId}/videoSignals/{signalId}": {
+      "schema": { "$ref": "#/entities/VideoSignal" },
+      "description": "WebRTC signaling records for room video stage."
+    },
+    "/directChats/{chatId}": {
+      "schema": { "$ref": "#/entities/DirectChat" },
+      "description": "Mutual-consent 1-to-1 private chat metadata."
+    },
+    "/directChats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "24-hour ephemeral messages in an active 1-to-1 private chat."
+    },
+    "/directChats/{chatId}/calls/{callId}": {
+      "schema": { "$ref": "#/entities/DirectCall" },
+      "description": "1-to-1 WebRTC voice and video call signaling."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Registered-user-only friend requests and friendships."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ContentReport" },
+      "description": "Flagged content reports for room hosts and global admins."
+    }
+  }
+}

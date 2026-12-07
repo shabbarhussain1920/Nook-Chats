@@ -1,0 +1,176 @@
+import React from 'react';
+import { Clock, Mail, Moon, Plus, ShieldAlert, Sun } from 'lucide-react';
+import { PublicProfile, Room } from '../types/nook';
+import { Avatar } from './Avatar';
+import { RoomsDirectoryList } from './RoomsDirectoryList';
+
+interface HubTopBarProps {
+  profile: PublicProfile;
+  pendingDirectCount: number;
+  pendingFriendCount: number;
+  openReportCount: number;
+  showModerationButton: boolean;
+  isDark: boolean;
+  onToggleDark: () => void;
+  onOpenInbox: () => void;
+  onOpenProfile: () => void;
+  onOpenModeration: () => void;
+}
+
+export const HubTopBar: React.FC<HubTopBarProps> = ({
+  profile,
+  pendingDirectCount,
+  pendingFriendCount,
+  openReportCount,
+  showModerationButton,
+  isDark,
+  onToggleDark,
+  onOpenInbox,
+  onOpenProfile,
+  onOpenModeration,
+}) => {
+  return (
+    <header className="h-14 px-3 sm:px-6 border-b border-[var(--nook-border)] bg-[var(--nook-surface)] flex items-center justify-between gap-2 shrink-0">
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="font-display font-extrabold text-lg tracking-tight">Nook</span>
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] shrink-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-current" />
+          Live
+        </span>
+      </div>
+
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onToggleDark}
+          className="h-9 px-2.5 sm:px-3 rounded-full flex items-center justify-center gap-1.5 bg-[var(--nook-surface-muted)] hover:opacity-85 cursor-pointer text-xs font-semibold"
+          aria-label={isDark ? 'Switch to light (normal) mode' : 'Switch to dark mode'}
+          title={isDark ? 'Switch to normal mode' : 'Switch to dark mode'}
+        >
+          {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+          <span className="hidden sm:inline">{isDark ? 'Normal' : 'Dark'}</span>
+        </button>
+
+        {showModerationButton ? (
+          <button
+            type="button"
+            onClick={onOpenModeration}
+            className="relative w-9 h-9 rounded-full flex items-center justify-center bg-[var(--nook-surface-muted)] hover:opacity-85 cursor-pointer"
+            title="Moderation Queue"
+            aria-label="Open moderation queue"
+          >
+            <ShieldAlert className="w-4 h-4 text-[var(--nook-primary)]" />
+            {openReportCount > 0 ? (
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-mono-tabular font-bold flex items-center justify-center">
+                {openReportCount}
+              </span>
+            ) : null}
+          </button>
+        ) : null}
+
+        <button
+          type="button"
+          onClick={onOpenInbox}
+          className="relative w-9 h-9 rounded-full flex items-center justify-center bg-[var(--nook-surface-muted)] hover:opacity-85 cursor-pointer"
+          title="Direct Chats Inbox"
+          aria-label="Open direct chats inbox"
+        >
+          <Mail className="w-4 h-4" />
+          {pendingDirectCount > 0 ? (
+            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[10px] font-mono-tabular font-bold flex items-center justify-center">
+              {pendingDirectCount}
+            </span>
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenProfile}
+          className="relative flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] hover:opacity-90 cursor-pointer"
+          aria-label="Open profile"
+        >
+          <Avatar
+            name={profile.guestName}
+            themeIndex={profile.themeIndex}
+            photoDataUrl={profile.photoDataUrl}
+            size="xs"
+          />
+          <span className="text-xs font-semibold max-w-[82px] sm:max-w-[130px] truncate">{profile.guestName}</span>
+          {pendingFriendCount > 0 ? (
+            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[10px] font-mono-tabular font-bold flex items-center justify-center">
+              {pendingFriendCount}
+            </span>
+          ) : null}
+        </button>
+      </div>
+    </header>
+  );
+};
+
+interface RoomsLandingPaneProps {
+  profile: PublicProfile;
+  featuredRooms: Room[];
+  customRooms: Room[];
+  isAdmin: boolean;
+  unreadByRoom: Record<string, number>;
+  typingByRoom: Record<string, string[]>;
+  onSelectRoom: (room: Room) => void;
+  onOpenCreateRoom: () => void;
+  onDeleteRoom: (room: Room) => void;
+}
+
+export const RoomsLandingPane: React.FC<RoomsLandingPaneProps> = ({
+  profile,
+  featuredRooms,
+  customRooms,
+  isAdmin,
+  unreadByRoom,
+  typingByRoom,
+  onSelectRoom,
+  onOpenCreateRoom,
+  onDeleteRoom,
+}) => {
+  return (
+    <div className="flex-1 overflow-y-auto nook-scroll p-4 sm:p-6 lg:p-8">
+      <div className="max-w-4xl mx-auto space-y-6">
+        {/* Hero Welcome Card */}
+        <section className="rounded-3xl p-5 sm:p-7 bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--nook-surface-muted)] text-[11px] font-semibold text-[var(--nook-text-muted)]">
+              <Clock className="w-3 h-3 text-[var(--nook-primary)]" />
+              24h auto-delete
+            </div>
+            <h1 className="font-display font-extrabold text-2xl sm:text-3xl tracking-tight">
+              Welcome, {profile.guestName}
+            </h1>
+            <p className="text-sm text-[var(--nook-text-muted)]">
+              Select a room to join or create your own 24-hour space.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenCreateRoom}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-sm font-semibold hover:opacity-95 transition-opacity cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            Create room
+          </button>
+        </section>
+
+        <RoomsDirectoryList
+          featuredRooms={featuredRooms}
+          customRooms={customRooms}
+          currentUid={profile.uid}
+          isAdmin={isAdmin}
+          activeRoomId={null}
+          unreadByRoom={unreadByRoom}
+          typingByRoom={typingByRoom}
+          onSelectRoom={onSelectRoom}
+          onOpenCreateRoom={onOpenCreateRoom}
+          onDeleteRoom={onDeleteRoom}
+        />
+      </div>
+    </div>
+  );
+};

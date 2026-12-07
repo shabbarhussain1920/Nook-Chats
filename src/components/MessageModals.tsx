@@ -1,0 +1,655 @@
+import React, { useState } from 'react';
+import {
+  Ban,
+  CheckCircle2,
+  Flag,
+  MessageSquarePlus,
+  Shield,
+  UserCheck,
+  UserPlus,
+  Users,
+  Video,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { ReportReason, RoomMember } from '../types/nook';
+import { Avatar } from './Avatar';
+
+/* ========================
+ * Participants Modal
+ * ======================== */
+interface ParticipantsModalProps {
+  isOpen: boolean;
+  roomName: string;
+  hostUid: string;
+  members: RoomMember[];
+  blockedUids: Set<string>;
+  currentUid: string;
+  onClose: () => void;
+  onSelectPerson: (person: {
+    uid: string;
+    guestName: string;
+    themeIndex: number;
+    photoDataUrl?: string;
+    isRegistered: boolean;
+  }) => void;
+}
+
+export const ParticipantsModal: React.FC<ParticipantsModalProps> = ({
+  isOpen,
+  roomName,
+  hostUid,
+  members,
+  blockedUids,
+  currentUid,
+  onClose,
+  onSelectPerson,
+}) => {
+  if (!isOpen) return null;
+
+  const visibleMembers = members.filter((m) => !blockedUids.has(m.uid));
+  const online = visibleMembers.filter((m) => m.isOnline);
+  const offline = visibleMembers.filter((m) => !m.isOnline);
+
+  const renderRow = (m: RoomMember) => (
+    <button
+      key={m.uid}
+      type="button"
+      onClick={() => {
+        if (m.uid === currentUid) return;
+        onClose();
+        onSelectPerson({
+          uid: m.uid,
+          guestName: m.guestName,
+          themeIndex: m.themeIndex,
+          photoDataUrl: m.photoDataUrl,
+          isRegistered: m.isRegistered,
+        });
+      }}
+      className={`w-full flex items-center justify-between gap-3 p-2.5 rounded-2xl text-left transition-colors ${
+        m.uid === currentUid
+          ? 'bg-[var(--nook-surface-muted)] cursor-default'
+          : 'hover:bg-[var(--nook-surface-muted)] cursor-pointer'
+      }`}
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <Avatar name={m.guestName} themeIndex={m.themeIndex} photoDataUrl={m.photoDataUrl} size="sm" />
+        <div className="min-w-0">
+          <p className="text-sm font-semibold truncate">
+            {m.guestName} {m.uid === currentUid ? '(You)' : ''}
+          </p>
+          {m.isTyping && m.isOnline ? (
+            <p className="text-[11px] font-medium text-[var(--nook-primary)]">Typing…</p>
+          ) : (
+            <p className="text-[11px] text-[var(--nook-text-muted)]">
+              {m.isRegistered ? 'Registered' : 'Guest'}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        {m.uid === hostUid ? (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 inline-flex items-center gap-1">
+            <Shield className="w-2.5 h-2.5" />
+            Host
+          </span>
+        ) : null}
+        {m.inVideoStage && m.isOnline ? (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1">
+            <Video className="w-2.5 h-2.5" />
+            Video
+          </span>
+        ) : null}
+      </div>
+    </button>
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
+      <div className="w-full max-w-md max-h-[82dvh] flex flex-col rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--nook-border)]">
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-[var(--nook-primary)]" />
+            <h2 className="font-display font-bold text-base truncate">{roomName} · Members</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+            aria-label="Close members"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 overflow-y-auto nook-scroll space-y-5">
+          <div className="space-y-1.5">
+            <p className="px-2 text-xs font-semibold text-[var(--nook-text-muted)]">
+              Online ({online.length})
+            </p>
+            {online.length === 0 ? (
+              <p className="px-2 text-xs text-[var(--nook-text-muted)]">No online members yet.</p>
+            ) : (
+              online.map(renderRow)
+            )}
+          </div>
+
+          {offline.length > 0 ? (
+            <div className="space-y-1.5">
+              <p className="px-2 text-xs font-semibold text-[var(--nook-text-muted)]">
+                Offline / Recently Seen ({offline.length})
+              </p>
+              {offline.map(renderRow)}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ========================
+ * Person Action Dialog
+ * ======================== */
+interface PersonDialogProps {
+  person: {
+    uid: string;
+    guestName: string;
+    themeIndex: number;
+    photoDataUrl?: string;
+    isRegistered: boolean;
+  } | null;
+  currentUserIsRegistered: boolean;
+  isBlocked: boolean;
+  directStatus: 'none' | 'pending' | 'active' | 'declined';
+  friendStatus: 'none' | 'pending_sent' | 'pending_received' | 'friends';
+  onClose: () => void;
+  onRequestDirectChat: (person: NonNullable<PersonDialogProps['person']>) => Promise<void>;
+  onFriendAction: (person: NonNullable<PersonDialogProps['person']>) => Promise<void>;
+  onUpgradeGoogle: () => void;
+  onToggleBlock: (person: NonNullable<PersonDialogProps['person']>) => void;
+}
+
+export const PersonActionModal: React.FC<PersonDialogProps> = ({
+  person,
+  currentUserIsRegistered,
+  isBlocked,
+  directStatus,
+  friendStatus,
+  onClose,
+  onRequestDirectChat,
+  onFriendAction,
+  onUpgradeGoogle,
+  onToggleBlock,
+}) => {
+  const [busy, setBusy] = useState(false);
+
+  if (!person) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
+      <div className="w-full max-w-sm rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--nook-border)]">
+          <h3 className="font-display font-bold text-base">Participant</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          <div className="flex items-center gap-3.5">
+            <Avatar
+              name={person.guestName}
+              themeIndex={person.themeIndex}
+              photoDataUrl={person.photoDataUrl}
+              size="lg"
+            />
+            <div className="min-w-0">
+              <p className="font-display font-bold text-lg truncate">{person.guestName}</p>
+              <p className="text-xs text-[var(--nook-text-muted)]">
+                {person.isRegistered ? 'Registered Google Member' : 'Guest Member'}
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <button
+              type="button"
+              disabled={busy || directStatus === 'declined' || directStatus === 'pending' || isBlocked}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await onRequestDirectChat(person);
+                  onClose();
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="w-full h-10 px-4 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            >
+              <MessageSquarePlus className="w-4 h-4" />
+              {directStatus === 'active'
+                ? 'Open 1-to-1 Private Chat'
+                : directStatus === 'pending'
+                ? 'Private Chat Request Pending'
+                : directStatus === 'declined'
+                ? 'Private Chat Declined (Locked)'
+                : 'Request 1-to-1 Private Chat'}
+            </button>
+
+            {currentUserIsRegistered ? (
+              person.isRegistered ? (
+                <button
+                  type="button"
+                  disabled={busy || friendStatus === 'pending_sent' || friendStatus === 'friends'}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await onFriendAction(person);
+                      onClose();
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="w-full h-10 px-4 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                >
+                  {friendStatus === 'friends' ? (
+                    <>
+                      <UserCheck className="w-4 h-4 text-emerald-600" />
+                      Friends
+                    </>
+                  ) : friendStatus === 'pending_received' ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-[var(--nook-primary)]" />
+                      Accept Friend Request
+                    </>
+                  ) : friendStatus === 'pending_sent' ? (
+                    <>
+                      <UserPlus className="w-4 h-4" />
+                      Friend Request Sent
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-4 h-4 text-[var(--nook-primary)]" />
+                      Add Friend
+                    </>
+                  )}
+                </button>
+              ) : (
+                <div className="rounded-xl p-2.5 bg-[var(--nook-surface-muted)] text-[11px] text-[var(--nook-text-muted)] text-center">
+                  Friends are available when both participants use Registered Google accounts.
+                </div>
+              )
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onUpgradeGoogle();
+                }}
+                className="w-full h-10 px-4 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold flex items-center justify-center gap-2 hover:opacity-85 cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4 text-[var(--nook-primary)]" />
+                Upgrade with Google to unlock Friends
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onToggleBlock(person);
+              }}
+              className="w-full h-10 px-4 rounded-xl border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-red-500/15 cursor-pointer"
+            >
+              <Ban className="w-4 h-4" />
+              {isBlocked ? 'Unblock User' : 'Block User'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ========================
+ * Report Message Modal
+ * ======================== */
+interface ReportModalProps {
+  isOpen: boolean;
+  reportedName: string;
+  snippet: string;
+  onClose: () => void;
+  onSubmit: (reason: ReportReason, details: string) => Promise<void>;
+}
+
+const REPORT_REASONS: ReportReason[] = [
+  'Spam',
+  'Harassment',
+  'Inappropriate content',
+  'Hate speech',
+  'Other',
+];
+
+export const ReportMessageModal: React.FC<ReportModalProps> = ({
+  isOpen,
+  reportedName,
+  snippet,
+  onClose,
+  onSubmit,
+}) => {
+  const [reason, setReason] = useState<ReportReason>('Spam');
+  const [details, setDetails] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
+      <div className="w-full max-w-md rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--nook-border)]">
+          <div className="flex items-center gap-2">
+            <Flag className="w-4 h-4 text-red-500" />
+            <h3 className="font-display font-bold text-base">Report message</h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            try {
+              await onSubmit(reason, details.trim().slice(0, 200));
+              setDetails('');
+              onClose();
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="p-5 space-y-4"
+        >
+          <div className="rounded-2xl p-3 bg-[var(--nook-surface-muted)] text-xs space-y-1">
+            <p className="font-semibold">From {reportedName}</p>
+            <p className="text-[var(--nook-text-muted)] line-clamp-2">{snippet}</p>
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="text-xs font-semibold">Reason</span>
+            <div className="space-y-1.5">
+              {REPORT_REASONS.map((r) => (
+                <label
+                  key={r}
+                  className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[var(--nook-surface-muted)] text-xs font-medium cursor-pointer"
+                >
+                  <input
+                    type="radio"
+                    name="report-reason"
+                    checked={reason === r}
+                    onChange={() => setReason(r)}
+                    className="accent-[var(--nook-primary)]"
+                  />
+                  <span>{r}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="report-details" className="font-semibold">
+                Additional details (optional)
+              </label>
+              <span className="font-mono-tabular text-[var(--nook-text-muted)]">
+                {details.length}/200
+              </span>
+            </div>
+            <textarea
+              id="report-details"
+              maxLength={200}
+              rows={2}
+              value={details}
+              onChange={(e) => setDetails(e.target.value)}
+              placeholder="Share context for the Room Host or Admin…"
+              className="w-full p-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] resize-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-[var(--nook-border)] text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+            >
+              {busy ? 'Submitting…' : 'Submit Report'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+/* ========================
+ * Mute User Modal (Host / Admin)
+ * ======================== */
+interface MuteModalProps {
+  isOpen: boolean;
+  targetName: string;
+  onClose: () => void;
+  onConfirmMute: (minutes: number, reason: string) => Promise<void>;
+}
+
+export const MuteUserModal: React.FC<MuteModalProps> = ({
+  isOpen,
+  targetName,
+  onClose,
+  onConfirmMute,
+}) => {
+  const [minutes, setMinutes] = useState(5);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
+      <div className="w-full max-w-sm rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--nook-border)]">
+          <div className="flex items-center gap-2">
+            <VolumeX className="w-4 h-4 text-[var(--nook-primary)]" />
+            <h3 className="font-display font-bold text-base">Temporarily mute</h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            try {
+              await onConfirmMute(minutes, reason.trim().slice(0, 120));
+              setReason('');
+              onClose();
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="p-5 space-y-4"
+        >
+          <p className="text-xs text-[var(--nook-text-muted)]">
+            Mute <strong className="text-[var(--nook-text)]">{targetName}</strong> from posting in this room.
+          </p>
+
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { label: '5 min', value: 5 },
+              { label: '15 min', value: 15 },
+              { label: '1 hour', value: 60 },
+            ].map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setMinutes(opt.value)}
+                className={`h-9 rounded-xl text-xs font-semibold border cursor-pointer ${
+                  minutes === opt.value
+                    ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-transparent'
+                    : 'bg-[var(--nook-surface-muted)] border-[var(--nook-border)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="text"
+            maxLength={120}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Optional reason (e.g. off-topic spam)"
+            className="w-full h-10 px-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+          />
+
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-[var(--nook-border)] text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-4 py-2 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold disabled:opacity-50 cursor-pointer"
+            >
+              {busy ? 'Muting…' : 'Mute Guest'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+/* ========================
+ * Video Player Modal
+ * ======================== */
+export const VideoPlayerModal: React.FC<{
+  videoUrl: string | null;
+  senderName?: string;
+  onClose: () => void;
+}> = ({ videoUrl, senderName, onClose }) => {
+  if (!videoUrl) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+      <div className="w-full max-w-lg rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--nook-border)]">
+          <span className="font-display font-bold text-sm">
+            {senderName ? `${senderName}'s 10s Clip` : 'Video Clip'}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="bg-black flex items-center justify-center">
+          <video src={videoUrl} controls autoPlay className="w-full max-h-[70dvh]" />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ========================
+ * Reusable Confirm Dialog
+ * ======================== */
+export const ConfirmDialog: React.FC<{
+  isOpen: boolean;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  destructive?: boolean;
+  onConfirm: () => Promise<void> | void;
+  onCancel: () => void;
+}> = ({
+  isOpen,
+  title,
+  message,
+  confirmLabel,
+  destructive = false,
+  onConfirm,
+  onCancel,
+}) => {
+  const [busy, setBusy] = useState(false);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+      <div className="w-full max-w-sm rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl p-6 space-y-4">
+        <h3 className="font-display font-bold text-lg">{title}</h3>
+        <p className="text-sm text-[var(--nook-text-muted)] leading-relaxed">{message}</p>
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            className="px-4 py-2 rounded-xl border border-[var(--nook-border)] text-xs font-semibold cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onConfirm();
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50 ${
+              destructive
+                ? 'bg-red-600 text-white hover:bg-red-700'
+                : 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)]'
+            }`}
+          >
+            {busy ? 'Working…' : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,6 @@
+{
+  "name": "Nook",
+  "description": "Lightweight community rooms for friendly live conversations, 24-hour spaces, and instant voice or video drop-ins.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
