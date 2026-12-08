@@ -569,22 +569,89 @@ export const VideoPlayerModal: React.FC<{
   if (!videoUrl) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-      <div className="w-full max-w-lg rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-2xl overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-3xl rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--nook-border)]">
           <span className="font-display font-bold text-sm">
-            {senderName ? `${senderName}'s 10s Clip` : 'Video Clip'}
+            {senderName ? `${senderName}'s Video Clip` : 'Video Clip'}
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+            aria-label="Close video player"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
         <div className="bg-black flex items-center justify-center">
-          <video src={videoUrl} controls autoPlay className="w-full max-h-[70dvh]" />
+          <video src={videoUrl} controls autoPlay className="w-full max-h-[78dvh]" />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ========================
+ * Full-Screen Image Lightbox Modal
+ * ======================== */
+export const ImageLightboxModal: React.FC<{
+  imageUrl: string | null;
+  senderName?: string;
+  caption?: string;
+  onClose: () => void;
+}> = ({ imageUrl, senderName, caption, onClose }) => {
+  if (!imageUrl) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-4xl max-h-[92dvh] flex flex-col rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--nook-border)] shrink-0">
+          <div className="min-w-0">
+            <p className="font-display font-bold text-sm truncate">
+              {senderName ? `Photo from ${senderName}` : 'Shared Photo'}
+            </p>
+            {caption ? (
+              <p className="text-xs text-[var(--nook-text-muted)] truncate">{caption}</p>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={imageUrl}
+              download={`nook-photo-${Date.now()}.jpg`}
+              className="px-3 py-1.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold hover:opacity-85"
+            >
+              Save
+            </a>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+              aria-label="Close image preview"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+        <div className="flex-1 min-h-0 bg-black/95 flex items-center justify-center p-2 sm:p-4 overflow-auto">
+          <img
+            src={imageUrl}
+            alt={caption || 'Shared photo'}
+            referrerPolicy="no-referrer"
+            className="max-w-full max-h-[78dvh] object-contain rounded-xl"
+          />
         </div>
       </div>
     </div>

@@ -1,5 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, PhoneOff, Video, VideoOff } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Maximize2,
+  Mic,
+  MicOff,
+  Minimize2,
+  PhoneOff,
+  Video,
+  VideoOff,
+} from 'lucide-react';
 import {
   collection,
   doc,
@@ -21,6 +31,8 @@ interface VideoStagePanelProps {
   currentPhoto?: string;
   stageMembers: RoomMember[];
   blockedUids: Set<string>;
+  expandedVideo: boolean;
+  onToggleExpandVideo: () => void;
   onLeaveStage: () => void;
 }
 
@@ -31,7 +43,8 @@ const ICE_CONFIG: RTCConfiguration = {
 const RemoteVideoTile: React.FC<{
   member: RoomMember;
   stream?: MediaStream;
-}> = ({ member, stream }) => {
+  compact?: boolean;
+}> = ({ member, stream, compact = false }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -41,21 +54,27 @@ const RemoteVideoTile: React.FC<{
   }, [stream]);
 
   return (
-    <div className="relative aspect-video rounded-2xl overflow-hidden bg-neutral-900 border border-[var(--nook-border)] flex items-center justify-center">
+    <div
+      className={`relative rounded-2xl overflow-hidden bg-neutral-900 border border-[var(--nook-border)] flex items-center justify-center ${
+        compact
+          ? 'w-40 sm:w-48 h-24 sm:h-28 shrink-0'
+          : 'aspect-video w-full min-h-[160px] lg:min-h-[200px]'
+      }`}
+    >
       {stream ? (
         <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
       ) : (
-        <div className="flex flex-col items-center gap-2 text-white/80">
+        <div className="flex flex-col items-center gap-1.5 text-white/80 px-2 text-center">
           <Avatar
             name={member.guestName}
             themeIndex={member.themeIndex}
             photoDataUrl={member.photoDataUrl}
-            size="lg"
+            size={compact ? 'sm' : 'lg'}
           />
-          <span className="text-xs font-medium">Connecting video…</span>
+          {!compact ? <span className="text-xs font-medium">Connecting video…</span> : null}
         </div>
       )}
-      <div className="absolute bottom-2 left-2 px-2.5 py-1 rounded-full bg-black/60 text-white text-xs font-medium">
+      <div className="absolute bottom-2 left-2 px-2.5 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium max-w-[85%] truncate">
         {member.guestName}
       </div>
     </div>
@@ -70,9 +89,12 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
   currentPhoto,
   stageMembers,
   blockedUids,
+  expandedVideo,
+  onToggleExpandVideo,
   onLeaveStage,
 }) => {
-  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localMobileVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localDesktopVideoRef = useRef<HTMLVideoElement | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const handledSignalsRef = useRef<Set<string>>(new Set());
@@ -82,10 +104,13 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
   const [camOff, setCamOff] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [streamReady, setStreamReady] = useState(false);
+  // On mobile (< lg), keep a sleek compact video strip by default so chat stays spacious
+  const [mobileCompact, setMobileCompact] = useState(true);
 
   const visiblePeers = stageMembers.filter(
     (m) => m.uid !== currentUid && m.inVideoStage && !blockedUids.has(m.uid)
   );
+  const totalParticipants = 1 + visiblePeers.length;
 
   const sendSignal = async (toUid: string, kind: 'offer' | 'answer' | 'ice', payload: string) => {
     const sigId = `${currentUid}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -137,7 +162,7 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
     const initLocalMedia = async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 360 } },
+          video: { width: { ideal: 960 }, height: { ideal: 540 } },
           audio: true,
         });
         if (!active) {
@@ -145,8 +170,11 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
           return;
         }
         localStreamRef.current = stream;
-        if (localVideoRef.current) {
-          localVideoRef.current.srcObject = stream;
+        if (localMobileVideoRef.current) {
+          localMobileVideoRef.current.srcObject = stream;
+        }
+        if (localDesktopVideoRef.current) {
+          localDesktopVideoRef.current.srcObject = stream;
         }
         setStreamReady(true);
       } catch (err) {
@@ -171,8 +199,17 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
   }, [roomId]);
 
   useEffect(() => {
+    if (!localStreamRef.current || camOff) return;
+    if (localMobileVideoRef.current) {
+      localMobileVideoRef.current.srcObject = localStreamRef.current;
+    }
+    if (localDesktopVideoRef.current) {
+      localDesktopVideoRef.current.srcObject = localStreamRef.current;
+    }
+  }, [camOff, mobileCompact, expandedVideo, streamReady]);
+
+  useEffect(() => {
     if (!streamReady) return;
-    // Initiate offers deterministically where currentUid < peer.uid
     visiblePeers.forEach((peer) => {
       if (currentUid < peer.uid && !peersRef.current.has(peer.uid)) {
         const pc = getOrCreatePeer(peer.uid);
@@ -241,17 +278,40 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
     setCamOff(next);
   };
 
+  const desktopGridCols =
+    totalParticipants === 1
+      ? 'grid-cols-1'
+      : totalParticipants <= 2
+      ? expandedVideo
+        ? 'grid-cols-1 sm:grid-cols-2'
+        : 'grid-cols-1'
+      : totalParticipants <= 4
+      ? 'grid-cols-2'
+      : expandedVideo
+      ? 'grid-cols-2 md:grid-cols-3'
+      : 'grid-cols-2';
+
   return (
-    <div className="border-b border-[var(--nook-border)] bg-[var(--nook-surface)] px-4 py-3 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
-            <Video className="w-3.5 h-3.5" />
-            Live Video Stage ({1 + visiblePeers.length})
+    <section
+      className={`flex flex-col bg-[var(--nook-surface)] border-b lg:border-b-0 border-[var(--nook-border)] shrink-0 lg:shrink lg:h-full lg:min-h-0 ${
+        expandedVideo
+          ? 'w-full flex-1'
+          : 'w-full lg:w-[48%] xl:w-[54%] lg:border-r'
+      }`}
+    >
+      {/* Stage Controls Header */}
+      <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-[var(--nook-border)] shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <Video className="w-4 h-4 text-emerald-500 shrink-0" />
+          <span className="font-display font-bold text-xs sm:text-sm truncate">
+            Live Video Stage
+          </span>
+          <span className="text-xs font-mono-tabular text-[var(--nook-text-muted)] shrink-0">
+            · {totalParticipants} {totalParticipants === 1 ? 'person' : 'people'}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={toggleMic}
@@ -278,56 +338,134 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
           >
             {camOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
           </button>
+
+          {/* Mobile compact/expand toggle */}
+          <button
+            type="button"
+            onClick={() => setMobileCompact((c) => !c)}
+            className="lg:hidden w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] cursor-pointer"
+            title={mobileCompact ? 'Expand video grid' : 'Minimize video strip'}
+            aria-label={mobileCompact ? 'Expand video grid' : 'Minimize video strip'}
+          >
+            {mobileCompact ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+          </button>
+
+          {/* Desktop split / focus toggle */}
+          <button
+            type="button"
+            onClick={onToggleExpandVideo}
+            className="hidden lg:inline-flex items-center gap-1.5 px-2.5 h-9 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold hover:opacity-85 cursor-pointer"
+            title={expandedVideo ? 'Show chat beside video' : 'Expand video stage'}
+          >
+            {expandedVideo ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Show Chat</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>Expand</span>
+              </>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={onLeaveStage}
             className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 cursor-pointer"
           >
             <PhoneOff className="w-3.5 h-3.5" />
-            Leave Stage
+            <span className="hidden sm:inline">Leave</span>
           </button>
         </div>
       </div>
 
       {mediaError ? (
-        <div className="rounded-xl p-3 bg-red-500/10 border border-red-500/20 text-xs text-red-700 dark:text-red-300">
+        <div className="mx-3 mt-2.5 rounded-xl p-3 bg-red-500/10 border border-red-500/20 text-xs text-red-700 dark:text-red-300 shrink-0">
           {mediaError}
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 max-h-60 overflow-y-auto nook-scroll">
-        {/* Local tile */}
-        <div className="relative aspect-video rounded-2xl overflow-hidden bg-neutral-900 border border-[var(--nook-primary)] flex items-center justify-center">
+      {/* Video Tiles Area */}
+      {/* Mobile Compact Horizontal Strip (keeps chat completely visible below!) */}
+      <div
+        className={`lg:hidden p-2.5 ${
+          mobileCompact
+            ? 'flex items-center gap-2.5 overflow-x-auto nook-scroll'
+            : 'grid grid-cols-2 gap-2.5 max-h-[44dvh] overflow-y-auto nook-scroll'
+        }`}
+      >
+        <div
+          className={`relative rounded-2xl overflow-hidden bg-neutral-900 border border-[var(--nook-primary)] flex items-center justify-center ${
+            mobileCompact ? 'w-40 sm:w-48 h-24 sm:h-28 shrink-0' : 'aspect-video w-full'
+          }`}
+        >
           {camOff || mediaError ? (
             <Avatar
               name={currentName}
               themeIndex={currentThemeIndex}
               photoDataUrl={currentPhoto}
-              size="lg"
+              size={mobileCompact ? 'sm' : 'lg'}
             />
           ) : (
             <video
-              ref={localVideoRef}
+              ref={localMobileVideoRef}
               autoPlay
               playsInline
               muted
               className="w-full h-full object-cover scale-x-[-1]"
             />
           )}
-          <div className="absolute bottom-2 left-2 px-2.5 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium">
+          <div className="absolute bottom-2 left-2 px-2.5 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium max-w-[85%] truncate">
             {currentName} (You)
           </div>
         </div>
 
-        {/* Remote tiles */}
         {visiblePeers.map((member) => (
           <RemoteVideoTile
             key={member.uid}
             member={member}
             stream={remoteStreams[member.uid]}
+            compact={mobileCompact}
           />
         ))}
       </div>
-    </div>
+
+      {/* Desktop Spacious Full-Height Grid */}
+      <div className="hidden lg:flex flex-1 min-h-0 overflow-y-auto nook-scroll p-4 items-center justify-center">
+        <div className={`grid ${desktopGridCols} gap-3 w-full max-w-5xl my-auto`}>
+          <div className="relative aspect-video w-full min-h-[200px] rounded-2xl overflow-hidden bg-neutral-900 border-2 border-[var(--nook-primary)] flex items-center justify-center">
+            {camOff || mediaError ? (
+              <Avatar
+                name={currentName}
+                themeIndex={currentThemeIndex}
+                photoDataUrl={currentPhoto}
+                size="lg"
+              />
+            ) : (
+              <video
+                ref={localDesktopVideoRef}
+                autoPlay
+                playsInline
+                muted
+                className="w-full h-full object-cover scale-x-[-1]"
+              />
+            )}
+            <div className="absolute bottom-3 left-3 px-3 py-1 rounded-full bg-black/65 text-white text-xs font-medium">
+              {currentName} (You)
+            </div>
+          </div>
+
+          {visiblePeers.map((member) => (
+            <RemoteVideoTile
+              key={member.uid}
+              member={member}
+              stream={remoteStreams[member.uid]}
+            />
+          ))}
+        </div>
+      </div>
+    </section>
   );
 };

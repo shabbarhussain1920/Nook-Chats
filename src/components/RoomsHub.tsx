@@ -30,7 +30,7 @@ export const HubTopBar: React.FC<HubTopBarProps> = ({
   onOpenModeration,
 }) => {
   return (
-    <header className="h-14 px-3 sm:px-6 border-b border-[var(--nook-border)] bg-[var(--nook-surface)] flex items-center justify-between gap-2 shrink-0">
+    <header className="h-12 sm:h-14 px-3 sm:px-6 border-b border-[var(--nook-border)] bg-[var(--nook-surface)] flex items-center justify-between gap-2 shrink-0">
       <div className="flex items-center gap-2 min-w-0">
         <span className="font-display font-extrabold text-lg tracking-tight">Nook</span>
         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] shrink-0">

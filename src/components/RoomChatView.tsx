@@ -2,9 +2,9 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Ban,
-  Clock,
   Menu,
-  Plus,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   Trash2,
   Users,
@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_ICEBREAKERS, FEATURED_ROOMS } from '../constants/rooms';
+import { BADGE_THEMES } from '../constants/themes';
 import {
   ChatMessage,
   CustomSticker,
@@ -41,6 +42,8 @@ interface RoomChatViewProps {
   blockedUids: Set<string>;
   totalUnread: number;
   inVideoStage: boolean;
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
   onToggleVideoStage: (next: boolean) => void;
   onBackToHub: () => void;
   onOpenRoomsDrawer: () => void;
@@ -97,7 +100,6 @@ interface RoomChatViewProps {
 
 export const RoomChatView: React.FC<RoomChatViewProps> = ({
   room,
-  allRooms,
   profile,
   isGlobalAdmin,
   messages,
@@ -106,11 +108,11 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
   blockedUids,
   totalUnread,
   inVideoStage,
+  sidebarCollapsed,
+  onToggleSidebar,
   onToggleVideoStage,
   onBackToHub,
   onOpenRoomsDrawer,
-  onSwitchRoom,
-  onOpenCreateRoom,
   onDeleteRoom,
   onOpenBlockedTab,
   customStickers,
@@ -131,6 +133,7 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [participantsOpen, setParticipantsOpen] = useState(false);
+  const [expandedVideo, setExpandedVideo] = useState(false);
 
   const visibleOnlineMembers = useMemo(
     () => members.filter((m) => m.isOnline && !blockedUids.has(m.uid)),
@@ -160,88 +163,101 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
   const icebreakers =
     FEATURED_ROOMS.find((r) => r.id === room.id)?.icebreakers || DEFAULT_ICEBREAKERS;
 
-  const canDeleteRoom = !room.isFeatured && (room.hostUid === profile.uid || isGlobalAdmin) && Boolean(onDeleteRoom);
+  const canDeleteRoom =
+    !room.isFeatured && (room.hostUid === profile.uid || isGlobalAdmin) && Boolean(onDeleteRoom);
+
+  const roomAccent = BADGE_THEMES[room.themeIndex]?.swatch || '#C85A32';
+
+  const handleToggleStage = (next: boolean) => {
+    if (!next) setExpandedVideo(false);
+    onToggleVideoStage(next);
+  };
 
   return (
     <div className="flex-1 flex flex-col min-h-0 min-w-0 bg-[var(--nook-bg)]">
-      {/* Room Header */}
+      {/* Sleek Single-Row WhatsApp-Style Room Header */}
       <div className="border-b border-[var(--nook-border)] bg-[var(--nook-surface)] px-3 sm:px-5 py-2.5 space-y-2 shrink-0">
-        {/* Top Row: Back / Drawer + Horizontal Room Switcher Chips */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onBackToHub}
-            className="h-8 px-2.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold inline-flex items-center gap-1 hover:opacity-85 cursor-pointer shrink-0"
-            title="Back to Rooms Hub"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Rooms</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenRoomsDrawer}
-            className="lg:hidden relative h-8 px-2.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
-            aria-label="Open rooms menu"
-          >
-            <Menu className="w-3.5 h-3.5" />
-            {totalUnread > 0 ? (
-              <span className="min-w-[16px] h-4 px-1 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[10px] font-mono-tabular font-bold flex items-center justify-center">
-                {totalUnread}
-              </span>
-            ) : null}
-          </button>
-
-          <div className="flex-1 flex items-center gap-1.5 overflow-x-auto nook-scroll py-0.5">
-            {allRooms.map((r) => {
-              const active = r.id === room.id;
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => onSwitchRoom(r)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                    active
-                      ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)]'
-                      : 'bg-[var(--nook-surface-muted)] text-[var(--nook-text-muted)] hover:text-[var(--nook-text)]'
-                  }`}
-                >
-                  <RoomIcon icon={r.icon} className="w-3 h-3" />
-                  <span>{r.name}</span>
-                </button>
-              );
-            })}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+            {/* Desktop Sidebar Collapse/Expand */}
             <button
               type="button"
-              onClick={onOpenCreateRoom}
-              className="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-dashed border-[var(--nook-border)] text-xs font-semibold text-[var(--nook-primary)] hover:bg-[var(--nook-primary-soft)] whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={onToggleSidebar}
+              className="hidden lg:inline-flex w-9 h-9 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] items-center justify-center hover:opacity-85 cursor-pointer shrink-0"
+              title={sidebarCollapsed ? 'Show rooms sidebar' : 'Expand chat window'}
+              aria-label={sidebarCollapsed ? 'Show rooms sidebar' : 'Expand chat window'}
             >
-              <Plus className="w-3 h-3" />
-              New room
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
+              )}
             </button>
-          </div>
-        </div>
 
-        {/* Second Row: Subtitle + Online members pill + Blocked pill + Video Chat + 24h badge + Delete + Search */}
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="min-w-0 flex-1 basis-[180px]">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="font-display font-bold text-sm sm:text-base truncate">{room.name}</h2>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--nook-surface-muted)] text-[10px] font-semibold text-[var(--nook-text-muted)] shrink-0">
-                <Clock className="w-2.5 h-2.5" />
-                24h auto-delete
-              </span>
+            {/* Mobile Back & Rooms Drawer */}
+            <button
+              type="button"
+              onClick={onBackToHub}
+              className="lg:hidden w-9 h-9 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] inline-flex items-center justify-center hover:opacity-85 cursor-pointer shrink-0"
+              title="Back to Rooms Hub"
+              aria-label="Back to Rooms Hub"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenRoomsDrawer}
+              className="lg:hidden relative h-9 px-2.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+              aria-label="Open rooms menu"
+              title="Switch rooms"
+            >
+              <Menu className="w-4 h-4" />
+              {totalUnread > 0 ? (
+                <span className="min-w-[16px] h-4 px-1 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[10px] font-mono-tabular font-bold flex items-center justify-center">
+                  {totalUnread}
+                </span>
+              ) : null}
+            </button>
+
+            {/* Room Identity (WhatsApp group header style) */}
+            <div
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl shrink-0 flex items-center justify-center text-white shadow-2xs"
+              style={{ backgroundColor: roomAccent }}
+            >
+              <RoomIcon icon={room.icon} className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <p className="text-xs text-[var(--nook-text-muted)] truncate">{room.topic}</p>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <h2 className="font-display font-bold text-sm sm:text-base truncate leading-tight">
+                  {room.name}
+                </h2>
+                <span className="hidden md:inline text-xs text-[var(--nook-text-muted)] shrink-0">
+                  · 24h messages
+                </span>
+              </div>
+              {typingNames.length > 0 ? (
+                <p className="text-xs font-medium text-[var(--nook-primary)] truncate">
+                  {typingNames.length === 1
+                    ? `${typingNames[0]} is typing…`
+                    : `${typingNames.slice(0, 2).join(', ')} are typing…`}
+                </p>
+              ) : (
+                <p className="text-xs text-[var(--nook-text-muted)] truncate">{room.topic}</p>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+          {/* Right Action Cluster */}
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setParticipantsOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold hover:opacity-85 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold hover:opacity-85 cursor-pointer"
+              title="View online participants"
             >
-              <Users className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
+              <Users className="w-4 h-4 text-[var(--nook-primary)]" />
               <span className="font-mono-tabular">{visibleOnlineMembers.length}</span>
               <span className="hidden sm:inline">online</span>
             </button>
@@ -250,26 +266,27 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenBlockedTab}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1 h-9 px-2.5 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold cursor-pointer"
+                title="Manage blocked users"
               >
-                <Ban className="w-3 h-3" />
+                <Ban className="w-3.5 h-3.5" />
                 <span className="font-mono-tabular">{blockedUids.size}</span>
-                <span className="hidden sm:inline">blocked</span>
               </button>
             ) : null}
 
             {room.videoEnabled ? (
               <button
                 type="button"
-                onClick={() => onToggleVideoStage(!inVideoStage)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                onClick={() => handleToggleStage(!inVideoStage)}
+                className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
                   inVideoStage
                     ? 'bg-emerald-600 text-white'
                     : 'bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] hover:opacity-90'
                 }`}
+                title={inVideoStage ? 'Leave video stage' : 'Join video stage'}
               >
-                <Video className="w-3.5 h-3.5" />
-                <span>{inVideoStage ? 'Stage On' : 'Video Chat'}</span>
+                <Video className="w-4 h-4" />
+                <span className="hidden sm:inline">{inVideoStage ? 'On Video' : 'Video Call'}</span>
               </button>
             ) : null}
 
@@ -277,12 +294,12 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
               <button
                 type="button"
                 onClick={() => onDeleteRoom?.(room)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold hover:bg-red-500/20 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1 h-9 px-2.5 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold hover:bg-red-500/20 cursor-pointer"
                 title="Delete room"
                 aria-label="Delete room"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Delete</span>
+                <Trash2 className="w-4 h-4" />
+                <span className="hidden md:inline">Delete</span>
               </button>
             ) : null}
 
@@ -292,7 +309,7 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
                 setSearchOpen((prev) => !prev);
                 if (searchOpen) setSearchQuery('');
               }}
-              className={`w-8 h-8 rounded-full flex items-center justify-center border cursor-pointer ${
+              className={`w-9 h-9 rounded-xl flex items-center justify-center border cursor-pointer ${
                 searchOpen
                   ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-transparent'
                   : 'bg-[var(--nook-surface-muted)] border-[var(--nook-border)]'
@@ -300,22 +317,10 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
               title="Search messages"
               aria-label="Search messages"
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-4 h-4" />
             </button>
           </div>
         </div>
-
-        {/* Live Typing Banner */}
-        {typingNames.length > 0 ? (
-          <div className="text-xs font-medium text-[var(--nook-primary)] flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--nook-primary)] animate-pulse" />
-            <span>
-              {typingNames.length === 1
-                ? `${typingNames[0]} is typing…`
-                : `${typingNames.slice(0, 2).join(', ')} are typing…`}
-            </span>
-          </div>
-        ) : null}
 
         {/* In-Room Message Search Bar */}
         {searchOpen ? (
@@ -349,47 +354,56 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
         ) : null}
       </div>
 
-      {/* Expandable Live Video Stage */}
-      {room.videoEnabled && inVideoStage ? (
-        <VideoStagePanel
-          roomId={room.id}
-          currentUid={profile.uid}
-          currentName={profile.guestName}
-          currentThemeIndex={profile.themeIndex}
-          currentPhoto={profile.photoDataUrl}
-          stageMembers={members}
-          blockedUids={blockedUids}
-          onLeaveStage={() => onToggleVideoStage(false)}
-        />
-      ) : null}
+      {/* Main Split Workspace: Side-by-Side on Desktop during Video Call, Compact Strip + Full Chat on Mobile */}
+      <div className="flex-1 flex flex-col lg:flex-row min-h-0 min-w-0 overflow-hidden">
+        {room.videoEnabled && inVideoStage ? (
+          <VideoStagePanel
+            roomId={room.id}
+            currentUid={profile.uid}
+            currentName={profile.guestName}
+            currentThemeIndex={profile.themeIndex}
+            currentPhoto={profile.photoDataUrl}
+            stageMembers={members}
+            blockedUids={blockedUids}
+            expandedVideo={expandedVideo}
+            onToggleExpandVideo={() => setExpandedVideo((v) => !v)}
+            onLeaveStage={() => handleToggleStage(false)}
+          />
+        ) : null}
 
-      {/* Message Stream */}
-      <MessageStream
-        messages={messages}
-        currentUid={profile.uid}
-        currentUserIsRegistered={profile.isRegistered}
-        isRoomMode={true}
-        roomHostUid={room.hostUid}
-        isGlobalAdmin={isGlobalAdmin}
-        blockedUids={blockedUids}
-        searchQuery={searchQuery}
-        icebreakers={icebreakers}
-        activeMute={activeMute}
-        customStickers={customStickers}
-        onSendMessage={onSendMessage}
-        onTypingChange={onTypingChange}
-        onToggleReaction={onToggleReaction}
-        onDeleteMessage={onDeleteMessage}
-        onSelectPerson={onSelectPerson}
-        onRequestDirectChat={onRequestDirectChat}
-        onFriendAction={onFriendAction}
-        onUpgradeGoogle={onUpgradeGoogle}
-        onReportMessage={onReportMessage}
-        onBlockUser={onBlockUser}
-        onMuteUser={onMuteUser}
-        onCreateCustomSticker={onCreateCustomSticker}
-        onDeleteCustomSticker={onDeleteCustomSticker}
-      />
+        <div
+          className={`flex-1 flex flex-col min-h-0 min-w-0 ${
+            room.videoEnabled && inVideoStage && expandedVideo ? 'lg:hidden' : ''
+          }`}
+        >
+          <MessageStream
+            messages={messages}
+            currentUid={profile.uid}
+            currentUserIsRegistered={profile.isRegistered}
+            isRoomMode={true}
+            roomHostUid={room.hostUid}
+            isGlobalAdmin={isGlobalAdmin}
+            blockedUids={blockedUids}
+            searchQuery={searchQuery}
+            icebreakers={icebreakers}
+            activeMute={activeMute}
+            customStickers={customStickers}
+            onSendMessage={onSendMessage}
+            onTypingChange={onTypingChange}
+            onToggleReaction={onToggleReaction}
+            onDeleteMessage={onDeleteMessage}
+            onSelectPerson={onSelectPerson}
+            onRequestDirectChat={onRequestDirectChat}
+            onFriendAction={onFriendAction}
+            onUpgradeGoogle={onUpgradeGoogle}
+            onReportMessage={onReportMessage}
+            onBlockUser={onBlockUser}
+            onMuteUser={onMuteUser}
+            onCreateCustomSticker={onCreateCustomSticker}
+            onDeleteCustomSticker={onDeleteCustomSticker}
+          />
+        </div>
+      </div>
 
       <ParticipantsModal
         isOpen={participantsOpen}

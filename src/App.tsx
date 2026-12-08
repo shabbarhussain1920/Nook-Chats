@@ -110,6 +110,7 @@ export default function App() {
   // App Navigation & Modals
   const [activeView, setActiveView] = useState<ActiveView>({ kind: 'hub' });
   const [roomsDrawerOpen, setRoomsDrawerOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [createRoomOpen, setCreateRoomOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [profileModalState, setProfileModalState] = useState<{
@@ -1315,41 +1316,43 @@ export default function App() {
       />
 
       <div className="flex-1 flex min-h-0">
-        {/* Desktop Left Rooms Sidebar */}
-        <aside className="hidden lg:flex w-80 shrink-0 border-r border-[var(--nook-border)] bg-[var(--nook-surface)] flex-col min-h-0">
-          <div className="p-4 border-b border-[var(--nook-border)] flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => navigateToView({ kind: 'hub' })}
-              className="text-sm font-display font-bold hover:text-[var(--nook-primary)] cursor-pointer"
-            >
-              All Rooms
-            </button>
-            <button
-              type="button"
-              onClick={() => setCreateRoomOpen(true)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold hover:opacity-95 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Create
-            </button>
-          </div>
-          <div className="flex-1 overflow-y-auto nook-scroll p-3">
-            <RoomsDirectoryList
-              compact
-              featuredRooms={featuredRooms}
-              customRooms={customRooms}
-              currentUid={firebaseUser.uid}
-              isAdmin={isGlobalAdmin}
-              activeRoomId={activeRoom?.id || null}
-              unreadByRoom={unreadByRoom}
-              typingByRoom={typingByRoom}
-              onSelectRoom={(room) => navigateToView({ kind: 'room', roomId: room.id })}
-              onOpenCreateRoom={() => setCreateRoomOpen(true)}
-              onDeleteRoom={(room) => setDeleteRoomTarget(room)}
-            />
-          </div>
-        </aside>
+        {/* Desktop Left Rooms Sidebar (collapsible for full-width chat/video like WhatsApp) */}
+        {!sidebarCollapsed || activeView.kind === 'hub' ? (
+          <aside className="hidden lg:flex w-72 xl:w-80 shrink-0 border-r border-[var(--nook-border)] bg-[var(--nook-surface)] flex-col min-h-0">
+            <div className="p-3.5 border-b border-[var(--nook-border)] flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => navigateToView({ kind: 'hub' })}
+                className="text-sm font-display font-bold hover:text-[var(--nook-primary)] cursor-pointer"
+              >
+                All Rooms
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateRoomOpen(true)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold hover:opacity-95 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Create
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto nook-scroll p-3">
+              <RoomsDirectoryList
+                compact
+                featuredRooms={featuredRooms}
+                customRooms={customRooms}
+                currentUid={firebaseUser.uid}
+                isAdmin={isGlobalAdmin}
+                activeRoomId={activeRoom?.id || null}
+                unreadByRoom={unreadByRoom}
+                typingByRoom={typingByRoom}
+                onSelectRoom={(room) => navigateToView({ kind: 'room', roomId: room.id })}
+                onOpenCreateRoom={() => setCreateRoomOpen(true)}
+                onDeleteRoom={(room) => setDeleteRoomTarget(room)}
+              />
+            </div>
+          </aside>
+        ) : null}
 
         {/* Main Right Pane: Hub Landing OR Room OR 1-to-1 Chat */}
         <main className="flex-1 flex flex-col min-w-0 min-h-0">
@@ -1365,8 +1368,13 @@ export default function App() {
               blockedUids={blockedUids}
               totalUnread={totalUnread}
               inVideoStage={inVideoStage}
+              sidebarCollapsed={sidebarCollapsed}
+              onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
               onToggleVideoStage={(next) => {
                 setInVideoStage(next);
+                if (next && window.innerWidth < 1360) {
+                  setSidebarCollapsed(true);
+                }
                 void updateDoc(doc(db, 'rooms', activeRoom.id, 'members', firebaseUser.uid), {
                   inVideoStage: next,
                   updatedAt: serverTimestamp(),
@@ -1425,6 +1433,8 @@ export default function App() {
               activeCall={activeDirectCall}
               blockedUids={blockedUids}
               customStickers={customStickers}
+              sidebarCollapsed={sidebarCollapsed}
+              onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
               onBackToRooms={() => navigateToView({ kind: 'hub' })}
               onBlockUser={(p) =>
                 setBlockConfirmTarget({

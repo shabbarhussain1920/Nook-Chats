@@ -35,7 +35,7 @@ import { compressImageFile, fileToBoundedVideoDataUrl } from '../utils/media';
 import { formatRemainingTime } from '../utils/names';
 import { Avatar } from './Avatar';
 import { CameraCaptureModal } from './CameraCaptureModal';
-import { VideoPlayerModal } from './MessageModals';
+import { ImageLightboxModal, VideoPlayerModal } from './MessageModals';
 import { StickerGraphic, StickersGifsModal } from './StickersGifsModal';
 
 interface MessageStreamProps {
@@ -157,11 +157,17 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   const [stickersOpen, setStickersOpen] = useState(false);
   const [cameraMode, setCameraMode] = useState<'photo' | 'video' | null>(null);
   const [videoModal, setVideoModal] = useState<{ url: string; senderName: string } | null>(null);
+  const [imageModal, setImageModal] = useState<{
+    url: string;
+    senderName: string;
+    caption?: string;
+  } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const openMenuRef = useRef<HTMLDivElement | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
 
   const canModerate = isGlobalAdmin || (Boolean(roomHostUid) && roomHostUid === currentUid);
@@ -194,6 +200,30 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [visibleMessages.length, searchQuery]);
+
+  // Keep opened message actions popover visible below the message and dismiss on Escape or outside click
+  useEffect(() => {
+    if (!openMenuId) return;
+    const rafId = window.requestAnimationFrame(() => {
+      openMenuRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    };
+    const handleMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (openMenuRef.current?.contains(target)) return;
+      if (target?.closest('[data-message-menu-trigger="true"]')) return;
+      setOpenMenuId(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleMouseDown);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleMouseDown);
+    };
+  }, [openMenuId]);
 
   const triggerTyping = (val: string) => {
     if (!onTypingChange) return;
@@ -278,13 +308,26 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     if (msg.type === 'photo' && msg.mediaUrl) {
       return (
         <div className="space-y-1.5">
-          <img
-            src={msg.mediaUrl}
-            alt="Shared photo"
-            referrerPolicy="no-referrer"
-            className="rounded-2xl max-w-[260px] sm:max-w-[320px] max-h-[260px] object-cover border border-black/10"
-          />
-          {msg.text ? <p className="text-sm">{highlightText(msg.text, searchQuery)}</p> : null}
+          <button
+            type="button"
+            onClick={() =>
+              setImageModal({
+                url: msg.mediaUrl!,
+                senderName: msg.senderName,
+                caption: msg.text,
+              })
+            }
+            className="block rounded-2xl overflow-hidden border border-black/10 cursor-zoom-in group"
+            title="Click to view full size"
+          >
+            <img
+              src={msg.mediaUrl}
+              alt="Shared photo"
+              referrerPolicy="no-referrer"
+              className="w-full max-w-[280px] sm:max-w-[400px] lg:max-w-[440px] max-h-[360px] object-cover group-hover:opacity-95 transition-opacity"
+            />
+          </button>
+          {msg.text ? <p className="text-[15px] leading-relaxed">{highlightText(msg.text, searchQuery)}</p> : null}
         </div>
       );
     }
@@ -294,15 +337,15 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         <button
           type="button"
           onClick={() => setVideoModal({ url: msg.mediaUrl!, senderName: msg.senderName })}
-          className="relative group rounded-2xl overflow-hidden w-[220px] sm:w-[260px] aspect-video bg-black flex items-center justify-center border border-black/15 cursor-pointer"
+          className="relative group rounded-2xl overflow-hidden w-[250px] sm:w-[340px] lg:w-[380px] aspect-video bg-black flex items-center justify-center border border-black/15 cursor-pointer"
         >
           <video src={msg.mediaUrl} className="w-full h-full object-cover opacity-80" muted playsInline />
           <div className="absolute inset-0 flex items-center justify-center">
-            <div className="w-11 h-11 rounded-full bg-white/90 text-neutral-900 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
+            <div className="w-12 h-12 rounded-full bg-white/90 text-neutral-900 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
               <Play className="w-5 h-5 fill-current ml-0.5" />
             </div>
           </div>
-          <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/70 text-white text-[10px] font-mono-tabular font-semibold">
+          <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/70 text-white text-[11px] font-mono-tabular font-semibold">
             {msg.mediaDurationSec || 5}s video
           </span>
         </button>
@@ -341,7 +384,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
 
     return (
       <p
-        className={`text-sm leading-relaxed whitespace-pre-wrap break-words ${
+        className={`text-[15px] leading-relaxed whitespace-pre-wrap break-words ${
           isSelf ? 'text-[var(--nook-primary-fg)]' : 'text-[var(--nook-text)]'
         }`}
       >
@@ -351,14 +394,15 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0">
+    <div className="flex-1 flex flex-col min-h-0 min-w-0">
       {/* Scrollable Stream */}
       <div
-        className="flex-1 overflow-y-auto nook-scroll px-3 sm:px-6 py-4 space-y-3"
+        className="flex-1 overflow-y-auto nook-scroll px-3 sm:px-6 lg:px-8 py-4 sm:py-5"
         onClick={() => {
           if (openMenuId) setOpenMenuId(null);
         }}
       >
+        <div className="max-w-5xl mx-auto w-full min-h-full flex flex-col justify-end space-y-2.5">
         {visibleMessages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto py-10 space-y-4">
             <div className="space-y-1">
@@ -450,7 +494,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                     </div>
                   ) : null}
 
-                  <div className={`max-w-[82%] sm:max-w-[70%] flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}>
+                  <div className={`max-w-[86%] sm:max-w-[74%] lg:max-w-[68%] flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}>
                     {!sameSenderAsPrev && !isSelf ? (
                       <div className="flex items-center gap-1.5 mb-1 px-1 flex-wrap">
                         <button
@@ -482,28 +526,40 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                       </div>
                     ) : null}
 
-                    <div className="relative flex items-end gap-1.5">
+                    <div className={`relative flex items-end gap-1.5 ${menuOpen ? 'z-40' : ''}`}>
                       {isSelf ? (
                         <button
                           type="button"
+                          data-message-menu-trigger="true"
                           onClick={(e) => {
                             e.stopPropagation();
                             setOpenMenuId(menuOpen ? null : msg.id);
                           }}
-                          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:bg-[var(--nook-surface-muted)] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                          className={`w-7 h-7 rounded-full flex items-center justify-center transition-opacity cursor-pointer ${
+                            menuOpen
+                              ? 'opacity-100 bg-[var(--nook-surface-muted)] text-[var(--nook-text)]'
+                              : 'text-[var(--nook-text-muted)] hover:bg-[var(--nook-surface-muted)] opacity-70 sm:opacity-0 sm:group-hover:opacity-100'
+                          }`}
                           aria-label="Message actions"
+                          aria-expanded={menuOpen}
                         >
                           <MoreHorizontal className="w-4 h-4" />
                         </button>
                       ) : null}
 
                       <div
-                        className={`rounded-2xl px-3.5 py-2.5 border ${
+                        className={`rounded-2xl border transition-shadow ${
+                          menuOpen ? 'ring-2 ring-[var(--nook-primary)]/40' : ''
+                        } ${
                           msg.type === 'sticker' || msg.type === 'gif'
                             ? 'bg-transparent border-transparent p-0'
+                            : msg.type === 'photo' || msg.type === 'video'
+                            ? isSelf
+                              ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-transparent p-1.5'
+                              : 'bg-[var(--nook-surface)] text-[var(--nook-text)] border-[var(--nook-border)] p-1.5'
                             : isSelf
-                            ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-transparent'
-                            : 'bg-[var(--nook-surface)] text-[var(--nook-text)] border-[var(--nook-border)]'
+                            ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-transparent px-4 py-2.5 rounded-br-md'
+                            : 'bg-[var(--nook-surface)] text-[var(--nook-text)] border-[var(--nook-border)] px-4 py-2.5 rounded-bl-md'
                         }`}
                       >
                         {msg.replyTo ? (
@@ -555,168 +611,195 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                       {!isSelf ? (
                         <button
                           type="button"
+                          data-message-menu-trigger="true"
                           onClick={(e) => {
                             e.stopPropagation();
                             setOpenMenuId(menuOpen ? null : msg.id);
                           }}
-                          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:bg-[var(--nook-surface-muted)] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                          className={`w-7 h-7 rounded-full flex items-center justify-center transition-opacity cursor-pointer ${
+                            menuOpen
+                              ? 'opacity-100 bg-[var(--nook-surface-muted)] text-[var(--nook-text)]'
+                              : 'text-[var(--nook-text-muted)] hover:bg-[var(--nook-surface-muted)] opacity-70 sm:opacity-0 sm:group-hover:opacity-100'
+                          }`}
                           aria-label="Message actions"
+                          aria-expanded={menuOpen}
                         >
                           <MoreHorizontal className="w-4 h-4" />
                         </button>
                       ) : null}
 
-                      {/* Message Actions Popover */}
+                      {/* Compact Message Actions Popover (opens directly below the message like WhatsApp) */}
                       {menuOpen ? (
                         <div
+                          ref={openMenuRef}
                           onClick={(e) => e.stopPropagation()}
-                          className={`absolute z-30 bottom-full mb-1.5 w-60 rounded-2xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl p-2 space-y-1.5 ${
+                          className={`absolute z-50 top-full pt-1 pb-2 w-max max-w-[232px] ${
                             isSelf ? 'right-0' : 'left-0'
                           }`}
                         >
-                          <div className="flex items-center justify-between px-1 py-1 bg-[var(--nook-surface-muted)] rounded-xl">
-                            {QUICK_REACTIONS.map((emoji) => (
+                          <div className="rounded-xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl p-1.5 space-y-1">
+                            <div className="flex items-center justify-between gap-0.5 px-0.5 py-0.5 bg-[var(--nook-surface-muted)] rounded-lg">
+                              {QUICK_REACTIONS.map((emoji) => {
+                                const hasReacted = (msg.reactions?.[emoji] || []).includes(currentUid);
+                                return (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => {
+                                      void onToggleReaction(msg, emoji);
+                                      setOpenMenuId(null);
+                                    }}
+                                    className={`w-7 h-7 rounded-md flex items-center justify-center text-sm transition-transform hover:scale-120 cursor-pointer ${
+                                      hasReacted
+                                        ? 'bg-[var(--nook-primary-soft)] ring-1 ring-[var(--nook-primary)]/40'
+                                        : 'hover:bg-[var(--nook-surface)]'
+                                    }`}
+                                    aria-label={`React with ${emoji}`}
+                                  >
+                                    {emoji}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
                               <button
-                                key={emoji}
                                 type="button"
                                 onClick={() => {
-                                  void onToggleReaction(msg, emoji);
+                                  setReplyTo({
+                                    id: msg.id,
+                                    senderName: msg.senderName,
+                                    text: (msg.text || `[${msg.type}]`).slice(0, 150),
+                                    type: msg.type,
+                                  });
                                   setOpenMenuId(null);
                                 }}
-                                className="w-8 h-8 rounded-lg hover:bg-[var(--nook-surface)] flex items-center justify-center text-base cursor-pointer"
+                                title="Reply"
+                                className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-[var(--nook-surface-muted)]/60 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
                               >
-                                {emoji}
+                                <CornerUpLeft className="w-3 h-3 shrink-0" />
+                                Reply
                               </button>
-                            ))}
-                          </div>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setReplyTo({
-                                id: msg.id,
-                                senderName: msg.senderName,
-                                text: (msg.text || `[${msg.type}]`).slice(0, 150),
-                                type: msg.type,
-                              });
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
-                          >
-                            <CornerUpLeft className="w-3.5 h-3.5" />
-                            Reply
-                          </button>
-
-                          {!isSelf && onRequestDirectChat ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                void onRequestDirectChat({
-                                  uid: msg.senderUid,
-                                  guestName: msg.senderName,
-                                  themeIndex: msg.senderThemeIndex,
-                                  photoDataUrl: msg.senderPhoto,
-                                });
-                              }}
-                              className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
-                            >
-                              <MessageSquarePlus className="w-3.5 h-3.5" />
-                              Request / Open 1-to-1 Chat
-                            </button>
-                          ) : null}
-
-                          {!isSelf ? (
-                            currentUserIsRegistered ? (
-                              msg.senderIsRegistered && onFriendAction ? (
+                              {(isSelf || (isRoomMode && canModerate)) ? (
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setOpenMenuId(null);
-                                    void onFriendAction({
+                                    void onDeleteMessage(msg);
+                                  }}
+                                  title="Delete message"
+                                  className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-red-500/5 hover:bg-red-500/15 text-red-600 dark:text-red-400 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3 shrink-0" />
+                                  Delete
+                                </button>
+                              ) : null}
+
+                              {!isSelf && onRequestDirectChat ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    void onRequestDirectChat({
                                       uid: msg.senderUid,
                                       guestName: msg.senderName,
                                       themeIndex: msg.senderThemeIndex,
                                       photoDataUrl: msg.senderPhoto,
-                                      isRegistered: msg.senderIsRegistered,
                                     });
                                   }}
-                                  className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+                                  title="Request / Open 1-to-1 Chat"
+                                  className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-[var(--nook-surface-muted)]/60 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
                                 >
-                                  <UserPlus className="w-3.5 h-3.5" />
-                                  Add / Accept Friend
+                                  <MessageSquarePlus className="w-3 h-3 shrink-0" />
+                                  1-to-1
                                 </button>
-                              ) : null
-                            ) : onUpgradeGoogle ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenMenuId(null);
-                                  onUpgradeGoogle();
-                                }}
-                                className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] text-[var(--nook-primary)] cursor-pointer"
-                              >
-                                <UserPlus className="w-3.5 h-3.5" />
-                                Sign in with Google for Friends
-                              </button>
-                            ) : null
-                          ) : null}
+                              ) : null}
 
-                          {!isSelf && isRoomMode && onReportMessage ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                onReportMessage(msg);
-                              }}
-                              className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] text-amber-600 dark:text-amber-400 cursor-pointer"
-                            >
-                              <Flag className="w-3.5 h-3.5" />
-                              Report message
-                            </button>
-                          ) : null}
+                              {!isSelf ? (
+                                currentUserIsRegistered ? (
+                                  msg.senderIsRegistered && onFriendAction ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        void onFriendAction({
+                                          uid: msg.senderUid,
+                                          guestName: msg.senderName,
+                                          themeIndex: msg.senderThemeIndex,
+                                          photoDataUrl: msg.senderPhoto,
+                                          isRegistered: msg.senderIsRegistered,
+                                        });
+                                      }}
+                                      title="Add / Accept Friend"
+                                      className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-[var(--nook-surface-muted)]/60 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+                                    >
+                                      <UserPlus className="w-3 h-3 shrink-0" />
+                                      Friend
+                                    </button>
+                                  ) : null
+                                ) : onUpgradeGoogle ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      onUpgradeGoogle();
+                                    }}
+                                    title="Sign in with Google for Friends"
+                                    className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-[var(--nook-primary-soft)] hover:opacity-90 text-[var(--nook-primary)] cursor-pointer"
+                                  >
+                                    <UserPlus className="w-3 h-3 shrink-0" />
+                                    Friends
+                                  </button>
+                                ) : null
+                              ) : null}
 
-                          {!isSelf && onBlockUser ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                onBlockUser({ uid: msg.senderUid, guestName: msg.senderName });
-                              }}
-                              className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-red-500/10 text-red-600 dark:text-red-400 cursor-pointer"
-                            >
-                              <Ban className="w-3.5 h-3.5" />
-                              Block user
-                            </button>
-                          ) : null}
+                              {!isSelf && isRoomMode && onReportMessage ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    onReportMessage(msg);
+                                  }}
+                                  title="Report message"
+                                  className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-amber-500/5 hover:bg-amber-500/15 text-amber-600 dark:text-amber-400 cursor-pointer"
+                                >
+                                  <Flag className="w-3 h-3 shrink-0" />
+                                  Report
+                                </button>
+                              ) : null}
 
-                          {!isSelf && isRoomMode && canModerate && onMuteUser ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                onMuteUser({ uid: msg.senderUid, guestName: msg.senderName });
-                              }}
-                              className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] text-amber-600 dark:text-amber-400 cursor-pointer"
-                            >
-                              <VolumeX className="w-3.5 h-3.5" />
-                              Temporarily mute
-                            </button>
-                          ) : null}
+                              {!isSelf && onBlockUser ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    onBlockUser({ uid: msg.senderUid, guestName: msg.senderName });
+                                  }}
+                                  title="Block user"
+                                  className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-red-500/5 hover:bg-red-500/15 text-red-600 dark:text-red-400 cursor-pointer"
+                                >
+                                  <Ban className="w-3 h-3 shrink-0" />
+                                  Block
+                                </button>
+                              ) : null}
 
-                          {(isSelf || (isRoomMode && canModerate)) ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                void onDeleteMessage(msg);
-                              }}
-                              className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-red-500/10 text-red-600 dark:text-red-400 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              Delete message
-                            </button>
-                          ) : null}
+                              {!isSelf && isRoomMode && canModerate && onMuteUser ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    onMuteUser({ uid: msg.senderUid, guestName: msg.senderName });
+                                  }}
+                                  title="Temporarily mute"
+                                  className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-amber-500/5 hover:bg-amber-500/15 text-amber-600 dark:text-amber-400 cursor-pointer"
+                                >
+                                  <VolumeX className="w-3 h-3 shrink-0" />
+                                  Mute
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
                         </div>
                       ) : null}
                     </div>
@@ -751,10 +834,12 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
           })
         )}
         <div ref={bottomRef} />
+        </div>
       </div>
 
-      {/* Composer or Muted Banner */}
-      <div className="border-t border-[var(--nook-border)] bg-[var(--nook-surface)] px-3 sm:px-5 py-3 shrink-0">
+      {/* Composer or Muted Banner (WhatsApp-style spacious single row) */}
+      <div className="border-t border-[var(--nook-border)] bg-[var(--nook-surface)] px-3 sm:px-6 py-2.5 shrink-0">
+        <div className="max-w-5xl mx-auto w-full">
         {isCurrentlyMuted ? (
           <div className="rounded-2xl p-3.5 bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -799,8 +884,56 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
               <div className="text-xs text-red-600 dark:text-red-400 px-1">{composerError}</div>
             ) : null}
 
-            <div className="flex items-end gap-2">
-              <div className="flex-1 relative">
+            <div className="flex items-end gap-1.5 sm:gap-2">
+              {/* Inline WhatsApp-style Attachment Controls */}
+              <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 pb-0.5">
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => setStickersOpen(true)}
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
+                  title="Stickers & GIFs"
+                  aria-label="Stickers and GIFs"
+                >
+                  <Smile className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => galleryInputRef.current?.click()}
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
+                  title="Share photo from gallery"
+                  aria-label="Share photo from gallery"
+                >
+                  <ImagePlus className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => setCameraMode('photo')}
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
+                  title="Take photo with camera"
+                  aria-label="Take photo with camera"
+                >
+                  <Camera className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => setCameraMode('video')}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    videoInputRef.current?.click();
+                  }}
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
+                  title="Record 10s video clip"
+                  aria-label="Record 10s video clip"
+                >
+                  <Video className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="flex-1 relative min-w-0">
                 <textarea
                   rows={1}
                   maxLength={500}
@@ -815,11 +948,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                       void handleSendText();
                     }
                   }}
-                  placeholder="Write a friendly message…"
-                  className="w-full min-h-[42px] max-h-28 px-3.5 py-2.5 rounded-2xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] resize-none"
+                  placeholder="Type a message…"
+                  className="w-full min-h-[44px] max-h-32 px-4 py-2.5 rounded-3xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-[15px] leading-snug focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] resize-none"
                 />
                 {draft.length >= 400 ? (
-                  <span className="absolute right-3 bottom-2 text-[10px] font-mono-tabular text-[var(--nook-text-muted)]">
+                  <span className="absolute right-3.5 bottom-2 text-[10px] font-mono-tabular text-[var(--nook-text-muted)]">
                     {draft.length}/500
                   </span>
                 ) : null}
@@ -829,55 +962,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                 type="button"
                 disabled={sending || !draft.trim()}
                 onClick={() => void handleSendText()}
-                className="h-[42px] px-4 rounded-2xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-sm font-semibold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-45 cursor-pointer shrink-0"
+                className="h-[44px] px-4 sm:px-5 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 disabled:opacity-45 cursor-pointer shrink-0"
+                aria-label="Send message"
               >
                 <Send className="w-4 h-4" />
                 <span className="hidden sm:inline">Send</span>
-              </button>
-            </div>
-
-            {/* 4 Media Pills */}
-            <div className="flex items-center gap-1.5 overflow-x-auto nook-scroll pb-0.5">
-              <button
-                type="button"
-                disabled={sending}
-                onClick={() => setStickersOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-medium hover:opacity-85 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Smile className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
-                Stickers/GIFs
-              </button>
-              <button
-                type="button"
-                disabled={sending}
-                onClick={() => setCameraMode('photo')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-medium hover:opacity-85 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Camera className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
-                Camera
-              </button>
-              <button
-                type="button"
-                disabled={sending}
-                onClick={() => galleryInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-medium hover:opacity-85 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <ImagePlus className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
-                Gallery
-              </button>
-              <button
-                type="button"
-                disabled={sending}
-                onClick={() => setCameraMode('video')}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  videoInputRef.current?.click();
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-medium hover:opacity-85 whitespace-nowrap shrink-0 cursor-pointer"
-                title="Record 10s video clip"
-              >
-                <Video className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
-                10s Video
               </button>
 
               <input
@@ -897,6 +986,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
             </div>
           </div>
         )}
+        </div>
       </div>
 
       <StickersGifsModal
@@ -950,6 +1040,13 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         videoUrl={videoModal?.url || null}
         senderName={videoModal?.senderName}
         onClose={() => setVideoModal(null)}
+      />
+
+      <ImageLightboxModal
+        imageUrl={imageModal?.url || null}
+        senderName={imageModal?.senderName}
+        caption={imageModal?.caption}
+        onClose={() => setImageModal(null)}
       />
     </div>
   );
