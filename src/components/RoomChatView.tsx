@@ -175,9 +175,10 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 min-w-0 bg-[var(--nook-bg)]">
-      {/* Sleek Single-Row WhatsApp-Style Room Header */}
-      <div className="border-b border-[var(--nook-border)] bg-[var(--nook-surface)] px-3 sm:px-5 py-2.5 space-y-2 shrink-0">
-        <div className="flex items-center justify-between gap-2">
+      {/* Responsive Room Header: Two clear rows on mobile, single spacious row on md+ */}
+      <div className="border-b border-[var(--nook-border)] bg-[var(--nook-surface)] px-2.5 sm:px-5 py-2 sm:py-2.5 space-y-2 shrink-0">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+          {/* Row 1 (mobile) / Left Identity Cluster (desktop) */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             {/* Desktop Sidebar Collapse/Expand */}
             <button
@@ -194,46 +195,31 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
               )}
             </button>
 
-            {/* Mobile Back & Rooms Drawer */}
+            {/* Mobile Back */}
             <button
               type="button"
               onClick={onBackToHub}
-              className="lg:hidden w-9 h-9 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] inline-flex items-center justify-center hover:opacity-85 cursor-pointer shrink-0"
+              className="lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] inline-flex items-center justify-center hover:opacity-85 cursor-pointer shrink-0"
               title="Back to Rooms Hub"
               aria-label="Back to Rooms Hub"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
 
-            <button
-              type="button"
-              onClick={onOpenRoomsDrawer}
-              className="lg:hidden relative h-9 px-2.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
-              aria-label="Open rooms menu"
-              title="Switch rooms"
-            >
-              <Menu className="w-4 h-4" />
-              {totalUnread > 0 ? (
-                <span className="min-w-[16px] h-4 px-1 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[10px] font-mono-tabular font-bold flex items-center justify-center">
-                  {totalUnread}
-                </span>
-              ) : null}
-            </button>
-
-            {/* Room Identity (WhatsApp group header style) */}
+            {/* Room Identity */}
             <div
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl shrink-0 flex items-center justify-center text-white shadow-2xs"
+              className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl shrink-0 flex items-center justify-center text-white shadow-2xs"
               style={{ backgroundColor: roomAccent }}
             >
               <RoomIcon icon={room.icon} className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
 
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <h2 className="font-display font-bold text-sm sm:text-base truncate leading-tight">
                   {room.name}
                 </h2>
-                <span className="hidden md:inline text-xs text-[var(--nook-text-muted)] shrink-0">
+                <span className="hidden xl:inline text-xs text-[var(--nook-text-muted)] shrink-0">
                   · 24h messages
                 </span>
               </div>
@@ -244,81 +230,103 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
                     : `${typingNames.slice(0, 2).join(', ')} are typing…`}
                 </p>
               ) : (
-                <p className="text-xs text-[var(--nook-text-muted)] truncate">{room.topic}</p>
+                <p className="text-[11px] sm:text-xs text-[var(--nook-text-muted)] truncate">
+                  {room.topic}
+                </p>
               )}
             </div>
+
+            {/* Mobile Rooms Drawer button aligned cleanly at the right edge of Row 1 */}
+            <button
+              type="button"
+              onClick={onOpenRoomsDrawer}
+              className="lg:hidden relative h-8 sm:h-9 px-2.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+              aria-label="Open rooms menu"
+              title="Switch rooms"
+            >
+              <Menu className="w-4 h-4" />
+              {totalUnread > 0 ? (
+                <span className="min-w-[16px] h-4 px-1 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[10px] font-mono-tabular font-bold flex items-center justify-center">
+                  {totalUnread}
+                </span>
+              ) : null}
+            </button>
           </div>
 
-          {/* Right Action Cluster */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setParticipantsOpen(true)}
-              className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold hover:opacity-85 cursor-pointer"
-              title="View online participants"
-            >
-              <Users className="w-4 h-4 text-[var(--nook-primary)]" />
-              <span className="font-mono-tabular">{visibleOnlineMembers.length}</span>
-              <span className="hidden sm:inline">online</span>
-            </button>
-
-            {blockedUids.size > 0 ? (
+          {/* Row 2 (mobile action bar) / Right Action Cluster (desktop) */}
+          <div className="flex items-center justify-between md:justify-end gap-1.5 pt-1.5 md:pt-0 border-t border-[var(--nook-border)]/60 md:border-t-0 shrink-0">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={onOpenBlockedTab}
-                className="inline-flex items-center gap-1 h-9 px-2.5 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold cursor-pointer"
-                title="Manage blocked users"
+                onClick={() => setParticipantsOpen(true)}
+                className="inline-flex items-center gap-1.5 h-8 md:h-9 px-2.5 md:px-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold hover:opacity-85 cursor-pointer whitespace-nowrap"
+                title="View online participants"
               >
-                <Ban className="w-3.5 h-3.5" />
-                <span className="font-mono-tabular">{blockedUids.size}</span>
+                <Users className="w-3.5 h-3.5 md:w-4 md:h-4 text-[var(--nook-primary)] shrink-0" />
+                <span className="font-mono-tabular">{visibleOnlineMembers.length}</span>
+                <span>online</span>
               </button>
-            ) : null}
 
-            {room.videoEnabled ? (
+              {blockedUids.size > 0 ? (
+                <button
+                  type="button"
+                  onClick={onOpenBlockedTab}
+                  className="inline-flex items-center gap-1 h-8 md:h-9 px-2 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  title="Manage blocked users"
+                >
+                  <Ban className="w-3.5 h-3.5 shrink-0" />
+                  <span className="font-mono-tabular">{blockedUids.size}</span>
+                </button>
+              ) : null}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {room.videoEnabled ? (
+                <button
+                  type="button"
+                  onClick={() => handleToggleStage(!inVideoStage)}
+                  className={`inline-flex items-center gap-1.5 h-8 md:h-9 px-2.5 md:px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                    inVideoStage
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] hover:opacity-90'
+                  }`}
+                  title={inVideoStage ? 'Leave video stage' : 'Join video stage'}
+                >
+                  <Video className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                  <span>{inVideoStage ? 'On Video' : 'Video'}</span>
+                </button>
+              ) : null}
+
+              {canDeleteRoom ? (
+                <button
+                  type="button"
+                  onClick={() => onDeleteRoom?.(room)}
+                  className="inline-flex items-center justify-center gap-1 h-8 md:h-9 px-2.5 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold hover:bg-red-500/20 cursor-pointer whitespace-nowrap"
+                  title="Delete room"
+                  aria-label="Delete room"
+                >
+                  <Trash2 className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                  <span>Delete</span>
+                </button>
+              ) : null}
+
               <button
                 type="button"
-                onClick={() => handleToggleStage(!inVideoStage)}
-                className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
-                  inVideoStage
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] hover:opacity-90'
+                onClick={() => {
+                  setSearchOpen((prev) => !prev);
+                  if (searchOpen) setSearchQuery('');
+                }}
+                className={`w-8 h-8 md:w-9 md:h-9 rounded-xl flex items-center justify-center border cursor-pointer shrink-0 ${
+                  searchOpen
+                    ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-transparent'
+                    : 'bg-[var(--nook-surface-muted)] border-[var(--nook-border)]'
                 }`}
-                title={inVideoStage ? 'Leave video stage' : 'Join video stage'}
+                title="Search messages"
+                aria-label="Search messages"
               >
-                <Video className="w-4 h-4" />
-                <span className="hidden sm:inline">{inVideoStage ? 'On Video' : 'Video Call'}</span>
+                <Search className="w-3.5 h-3.5 md:w-4 md:h-4" />
               </button>
-            ) : null}
-
-            {canDeleteRoom ? (
-              <button
-                type="button"
-                onClick={() => onDeleteRoom?.(room)}
-                className="inline-flex items-center justify-center gap-1 h-9 px-2.5 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold hover:bg-red-500/20 cursor-pointer"
-                title="Delete room"
-                aria-label="Delete room"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span className="hidden md:inline">Delete</span>
-              </button>
-            ) : null}
-
-            <button
-              type="button"
-              onClick={() => {
-                setSearchOpen((prev) => !prev);
-                if (searchOpen) setSearchQuery('');
-              }}
-              className={`w-9 h-9 rounded-xl flex items-center justify-center border cursor-pointer ${
-                searchOpen
-                  ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-transparent'
-                  : 'bg-[var(--nook-surface-muted)] border-[var(--nook-border)]'
-              }`}
-              title="Search messages"
-              aria-label="Search messages"
-            >
-              <Search className="w-4 h-4" />
-            </button>
+            </div>
           </div>
         </div>
 

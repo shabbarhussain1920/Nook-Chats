@@ -7,14 +7,12 @@ import {
   CornerUpLeft,
   Flag,
   ImagePlus,
-  MessageSquarePlus,
   MoreHorizontal,
   Play,
   Send,
   Shield,
   Smile,
   Trash2,
-  UserPlus,
   Video,
   VolumeX,
   X,
@@ -696,64 +694,6 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                                 </button>
                               ) : null}
 
-                              {!isSelf && onRequestDirectChat ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    void onRequestDirectChat({
-                                      uid: msg.senderUid,
-                                      guestName: msg.senderName,
-                                      themeIndex: msg.senderThemeIndex,
-                                      photoDataUrl: msg.senderPhoto,
-                                    });
-                                  }}
-                                  title="Request / Open 1-to-1 Chat"
-                                  className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-[var(--nook-surface-muted)]/60 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
-                                >
-                                  <MessageSquarePlus className="w-3 h-3 shrink-0" />
-                                  1-to-1
-                                </button>
-                              ) : null}
-
-                              {!isSelf ? (
-                                currentUserIsRegistered ? (
-                                  msg.senderIsRegistered && onFriendAction ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOpenMenuId(null);
-                                        void onFriendAction({
-                                          uid: msg.senderUid,
-                                          guestName: msg.senderName,
-                                          themeIndex: msg.senderThemeIndex,
-                                          photoDataUrl: msg.senderPhoto,
-                                          isRegistered: msg.senderIsRegistered,
-                                        });
-                                      }}
-                                      title="Add / Accept Friend"
-                                      className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-[var(--nook-surface-muted)]/60 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
-                                    >
-                                      <UserPlus className="w-3 h-3 shrink-0" />
-                                      Friend
-                                    </button>
-                                  ) : null
-                                ) : onUpgradeGoogle ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      onUpgradeGoogle();
-                                    }}
-                                    title="Sign in with Google for Friends"
-                                    className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-[var(--nook-primary-soft)] hover:opacity-90 text-[var(--nook-primary)] cursor-pointer"
-                                  >
-                                    <UserPlus className="w-3 h-3 shrink-0" />
-                                    Friends
-                                  </button>
-                                ) : null
-                              ) : null}
-
                               {!isSelf && isRoomMode && onReportMessage ? (
                                 <button
                                   type="button"
@@ -838,7 +778,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       </div>
 
       {/* Composer or Muted Banner (WhatsApp-style spacious single row) */}
-      <div className="border-t border-[var(--nook-border)] bg-[var(--nook-surface)] px-3 sm:px-6 py-2.5 shrink-0">
+      <div className="border-t border-[var(--nook-border)] bg-[var(--nook-surface)] px-2 sm:px-6 py-2 sm:py-2.5 shrink-0">
         <div className="max-w-5xl mx-auto w-full">
         {isCurrentlyMuted ? (
           <div className="rounded-2xl p-3.5 bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
@@ -884,38 +824,38 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
               <div className="text-xs text-red-600 dark:text-red-400 px-1">{composerError}</div>
             ) : null}
 
-            <div className="flex items-end gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1 sm:gap-2">
               {/* Inline WhatsApp-style Attachment Controls */}
-              <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 pb-0.5">
+              <div className="flex items-center gap-0 sm:gap-1 shrink-0">
                 <button
                   type="button"
                   disabled={sending}
                   onClick={() => setStickersOpen(true)}
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
+                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
                   title="Stickers & GIFs"
                   aria-label="Stickers and GIFs"
                 >
-                  <Smile className="w-5 h-5" />
+                  <Smile className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
                 </button>
                 <button
                   type="button"
                   disabled={sending}
                   onClick={() => galleryInputRef.current?.click()}
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
+                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
                   title="Share photo from gallery"
                   aria-label="Share photo from gallery"
                 >
-                  <ImagePlus className="w-5 h-5" />
+                  <ImagePlus className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
                 </button>
                 <button
                   type="button"
                   disabled={sending}
                   onClick={() => setCameraMode('photo')}
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
+                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
                   title="Take photo with camera"
                   aria-label="Take photo with camera"
                 >
-                  <Camera className="w-5 h-5" />
+                  <Camera className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
                 </button>
                 <button
                   type="button"
@@ -925,11 +865,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                     e.preventDefault();
                     videoInputRef.current?.click();
                   }}
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
+                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
                   title="Record 10s video clip"
                   aria-label="Record 10s video clip"
                 >
-                  <Video className="w-5 h-5" />
+                  <Video className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
                 </button>
               </div>
 
@@ -948,11 +888,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                       void handleSendText();
                     }
                   }}
-                  placeholder="Type a message…"
-                  className="w-full min-h-[44px] max-h-32 px-4 py-2.5 rounded-3xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-[15px] leading-snug focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] resize-none"
+                  placeholder="Message…"
+                  className="block w-full min-h-[40px] sm:min-h-[44px] max-h-32 px-3 sm:px-4 py-2 sm:py-2.5 rounded-3xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm sm:text-[15px] leading-snug focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] resize-none"
                 />
                 {draft.length >= 400 ? (
-                  <span className="absolute right-3.5 bottom-2 text-[10px] font-mono-tabular text-[var(--nook-text-muted)]">
+                  <span className="absolute right-3 bottom-1.5 text-[10px] font-mono-tabular text-[var(--nook-text-muted)]">
                     {draft.length}/500
                   </span>
                 ) : null}
@@ -962,7 +902,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                 type="button"
                 disabled={sending || !draft.trim()}
                 onClick={() => void handleSendText()}
-                className="h-[44px] px-4 sm:px-5 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 disabled:opacity-45 cursor-pointer shrink-0"
+                className="w-10 h-10 sm:w-auto sm:h-[44px] sm:px-5 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 disabled:opacity-45 cursor-pointer shrink-0"
                 aria-label="Send message"
               >
                 <Send className="w-4 h-4" />

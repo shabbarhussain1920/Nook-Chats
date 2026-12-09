@@ -30,20 +30,22 @@ export const HubTopBar: React.FC<HubTopBarProps> = ({
   onOpenModeration,
 }) => {
   return (
-    <header className="h-12 sm:h-14 px-3 sm:px-6 border-b border-[var(--nook-border)] bg-[var(--nook-surface)] flex items-center justify-between gap-2 shrink-0">
-      <div className="flex items-center gap-2 min-w-0">
-        <span className="font-display font-extrabold text-lg tracking-tight">Nook</span>
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] shrink-0">
-          <span className="w-1.5 h-1.5 rounded-full bg-current" />
+    <header className="h-12 sm:h-14 px-2.5 sm:px-6 border-b border-[var(--nook-border)] bg-[var(--nook-surface)] flex items-center justify-between gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <span className="font-display font-extrabold text-base sm:text-lg tracking-tight leading-none">
+          Nook
+        </span>
+        <span className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] shrink-0 whitespace-nowrap">
+          <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
           Live
         </span>
       </div>
 
-      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-2 min-w-0">
         <button
           type="button"
           onClick={onToggleDark}
-          className="h-9 px-2.5 sm:px-3 rounded-full flex items-center justify-center gap-1.5 bg-[var(--nook-surface-muted)] hover:opacity-85 cursor-pointer text-xs font-semibold"
+          className="w-8 h-8 sm:w-auto sm:h-9 sm:px-3 rounded-full flex items-center justify-center gap-1.5 bg-[var(--nook-surface-muted)] hover:opacity-85 cursor-pointer text-xs font-semibold shrink-0"
           aria-label={isDark ? 'Switch to light (normal) mode' : 'Switch to dark mode'}
           title={isDark ? 'Switch to normal mode' : 'Switch to dark mode'}
         >
@@ -55,13 +57,13 @@ export const HubTopBar: React.FC<HubTopBarProps> = ({
           <button
             type="button"
             onClick={onOpenModeration}
-            className="relative w-9 h-9 rounded-full flex items-center justify-center bg-[var(--nook-surface-muted)] hover:opacity-85 cursor-pointer"
+            className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center bg-[var(--nook-surface-muted)] hover:opacity-85 cursor-pointer shrink-0"
             title="Moderation Queue"
             aria-label="Open moderation queue"
           >
             <ShieldAlert className="w-4 h-4 text-[var(--nook-primary)]" />
             {openReportCount > 0 ? (
-              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-mono-tabular font-bold flex items-center justify-center">
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-red-600 text-white text-[10px] font-mono-tabular font-bold flex items-center justify-center">
                 {openReportCount}
               </span>
             ) : null}
@@ -71,13 +73,13 @@ export const HubTopBar: React.FC<HubTopBarProps> = ({
         <button
           type="button"
           onClick={onOpenInbox}
-          className="relative w-9 h-9 rounded-full flex items-center justify-center bg-[var(--nook-surface-muted)] hover:opacity-85 cursor-pointer"
+          className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center bg-[var(--nook-surface-muted)] hover:opacity-85 cursor-pointer shrink-0"
           title="Direct Chats Inbox"
           aria-label="Open direct chats inbox"
         >
           <Mail className="w-4 h-4" />
           {pendingDirectCount > 0 ? (
-            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[10px] font-mono-tabular font-bold flex items-center justify-center">
+            <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[10px] font-mono-tabular font-bold flex items-center justify-center">
               {pendingDirectCount}
             </span>
           ) : null}
@@ -86,8 +88,9 @@ export const HubTopBar: React.FC<HubTopBarProps> = ({
         <button
           type="button"
           onClick={onOpenProfile}
-          className="relative flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] hover:opacity-90 cursor-pointer"
+          className="relative flex items-center gap-1.5 sm:gap-2 pl-1 pr-2 sm:pl-1.5 sm:pr-3 py-0.5 sm:py-1 rounded-full bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] hover:opacity-90 cursor-pointer min-w-0 max-w-[120px] sm:max-w-none"
           aria-label="Open profile"
+          title={profile.guestName}
         >
           <Avatar
             name={profile.guestName}
@@ -95,9 +98,9 @@ export const HubTopBar: React.FC<HubTopBarProps> = ({
             photoDataUrl={profile.photoDataUrl}
             size="xs"
           />
-          <span className="text-xs font-semibold max-w-[82px] sm:max-w-[130px] truncate">{profile.guestName}</span>
+          <span className="text-[11px] sm:text-xs font-semibold truncate">{profile.guestName}</span>
           {pendingFriendCount > 0 ? (
-            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[10px] font-mono-tabular font-bold flex items-center justify-center">
+            <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[10px] font-mono-tabular font-bold flex items-center justify-center shrink-0">
               {pendingFriendCount}
             </span>
           ) : null}

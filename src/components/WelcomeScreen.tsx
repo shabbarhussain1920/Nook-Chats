@@ -1,10 +1,11 @@
 import React, { useRef, useState } from 'react';
-import { Camera, Dices, ImagePlus, Moon, Sun, Trash2 } from 'lucide-react';
+import { Camera, Dices, Eye, ImagePlus, Moon, Sun, Trash2 } from 'lucide-react';
 import { BADGE_THEMES } from '../constants/themes';
 import { generateRandomGuestName, sanitizeGuestName } from '../utils/names';
 import { compressImageFile } from '../utils/media';
 import { Avatar } from './Avatar';
 import { CameraCaptureModal } from './CameraCaptureModal';
+import { ProfilePhotoViewerModal } from './MessageModals';
 
 interface WelcomeScreenProps {
   guestName: string;
@@ -47,6 +48,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
+  const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
 
   const trimmedName = sanitizeGuestName(guestName);
@@ -83,20 +86,20 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   return (
     <div className="min-h-dvh w-full flex flex-col justify-between px-3 sm:px-6 py-2.5 sm:py-4 overflow-y-auto nook-scroll">
       {/* Top centered Brand Pill + Light/Dark toggle */}
-      <header className="w-full max-w-xl mx-auto flex items-center justify-between gap-2 shrink-0">
+      <header className="w-full max-w-xl mx-auto flex items-center justify-between gap-1.5 sm:gap-2 shrink-0">
         <div className="hidden sm:block sm:w-20 shrink-0" aria-hidden="true" />
-        <div className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1.5 rounded-full bg-[var(--nook-surface)] border border-[var(--nook-border)] text-xs font-medium shadow-2xs min-w-0 flex-1 sm:flex-initial justify-center">
+        <div className="inline-flex items-center gap-1 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-full bg-[var(--nook-surface)] border border-[var(--nook-border)] text-[11px] sm:text-xs font-medium shadow-2xs justify-center whitespace-nowrap">
           <span
-            className="w-2.5 h-2.5 rounded-full shrink-0"
+            className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0"
             style={{ backgroundColor: BADGE_THEMES[themeIndex]?.swatch || '#C85A32' }}
           />
           <span className="font-display font-bold text-[var(--nook-text)] shrink-0">Nook</span>
-          <span className="text-[var(--nook-text-muted)] truncate">· Lightweight community rooms</span>
+          <span className="text-[var(--nook-text-muted)]">· Lightweight community rooms</span>
         </div>
         <button
           type="button"
           onClick={onToggleDark}
-          className="h-9 px-2.5 sm:px-3 rounded-full flex items-center justify-center gap-1.5 bg-[var(--nook-surface)] border border-[var(--nook-border)] text-xs font-semibold text-[var(--nook-text)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer shrink-0"
+          className="h-8 sm:h-9 px-2 sm:px-3 rounded-full flex items-center justify-center gap-1 sm:gap-1.5 bg-[var(--nook-surface)] border border-[var(--nook-border)] text-[11px] sm:text-xs font-semibold text-[var(--nook-text)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer shrink-0"
           aria-label={isDark ? 'Switch to normal (light) mode' : 'Switch to dark mode'}
           title={isDark ? 'Switch to normal mode' : 'Switch to dark mode'}
         >
@@ -138,65 +141,106 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
         {/* Compact Guest Identity & Join Card */}
         <section className="w-full rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] p-3.5 sm:p-4 shadow-xs space-y-3">
-          {/* Row 1: Live circular avatar preview + Guest Name preview + Camera / Gallery / Remove */}
-          <div className="flex items-center justify-between gap-3">
+          {/* Row 1: Live circular avatar preview (clickable for Camera / Upload) + Guest Name preview */}
+          <div className="relative flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <Avatar
-                name={trimmedName || 'Guest'}
-                themeIndex={themeIndex}
-                photoDataUrl={photoDataUrl}
-                size="lg"
-              />
-              <div className="min-w-0">
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPhotoMenuOpen((prev) => !prev)}
+                  className="relative group rounded-full cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+                  title="Tap to take or upload a profile photo"
+                  aria-label="Take or upload profile photo"
+                  aria-expanded={photoMenuOpen}
+                >
+                  <Avatar
+                    name={trimmedName || 'Guest'}
+                    themeIndex={themeIndex}
+                    photoDataUrl={photoDataUrl}
+                    size="lg"
+                  />
+                  <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-2 border-[var(--nook-surface)] flex items-center justify-center shadow-xs group-hover:scale-110 transition-transform">
+                    <Camera className="w-3 h-3" />
+                  </span>
+                </button>
+
+                {photoMenuOpen ? (
+                  <>
+                    <div
+                      className="fixed inset-0 z-30"
+                      onClick={() => setPhotoMenuOpen(false)}
+                    />
+                    <div className="absolute left-0 top-full mt-1.5 z-40 w-48 rounded-2xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl p-1.5 space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhotoMenuOpen(false);
+                          setCameraOpen(true);
+                        }}
+                        className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
+                        Take Photo (Camera)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhotoMenuOpen(false);
+                          fileInputRef.current?.click();
+                        }}
+                        className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
+                        Upload Photo
+                      </button>
+                      {photoDataUrl ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPhotoMenuOpen(false);
+                              setPhotoViewerOpen(true);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
+                            View Photo
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPhotoMenuOpen(false);
+                              setPhotoDataUrl('');
+                            }}
+                            className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-red-500/10 text-red-600 dark:text-red-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Remove Photo
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
+                  </>
+                ) : null}
+              </div>
+
+              <div className="min-w-0 flex-1">
                 <p className="font-display font-bold text-sm sm:text-base truncate">
                   {trimmedName || 'Your Guest Name'}
                 </p>
                 <p className="text-[11px] text-[var(--nook-text-muted)] truncate">
-                  {BADGE_THEMES[themeIndex]?.name} badge · Ready to join
+                  {BADGE_THEMES[themeIndex]?.name} badge · Tap photo to {photoDataUrl ? 'change' : 'add'}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setCameraOpen(true)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-[var(--nook-surface-muted)] hover:opacity-85 text-xs font-medium cursor-pointer"
-                title="Snap photo with camera"
-                aria-label="Snap photo with camera"
-              >
-                <Camera className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
-                <span className="hidden sm:inline">Camera</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-[var(--nook-surface-muted)] hover:opacity-85 text-xs font-medium cursor-pointer"
-                title="Upload photo from gallery"
-                aria-label="Upload photo"
-              >
-                <ImagePlus className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
-                <span className="hidden sm:inline">Gallery</span>
-              </button>
-              {photoDataUrl ? (
-                <button
-                  type="button"
-                  onClick={() => setPhotoDataUrl('')}
-                  className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 cursor-pointer"
-                  title="Remove photo"
-                  aria-label="Remove photo"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              ) : null}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => void handleFileSelect(e)}
-              />
-            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => void handleFileSelect(e)}
+            />
           </div>
 
           {/* Row 2: Guest Name input + dice shuffle */}
@@ -211,8 +255,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 maxLength={24}
                 value={guestName}
                 onChange={(e) => setGuestName(e.target.value)}
-                placeholder="Enter Guest Name (2–24 chars)"
-                className="w-full h-10 px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+                placeholder="Guest Name (2–24 chars)"
+                className="w-full h-10 px-3 sm:px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
               />
             </div>
             <button
@@ -341,6 +385,14 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         title="Profile Photo Snap"
         onClose={() => setCameraOpen(false)}
         onCapturePhoto={(url) => setPhotoDataUrl(url)}
+      />
+
+      <ProfilePhotoViewerModal
+        isOpen={photoViewerOpen}
+        guestName={trimmedName || 'Guest'}
+        themeIndex={themeIndex}
+        photoDataUrl={photoDataUrl}
+        onClose={() => setPhotoViewerOpen(false)}
       />
     </div>
   );

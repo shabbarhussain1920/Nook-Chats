@@ -205,6 +205,16 @@ export default function App() {
     [blockedUsers]
   );
 
+  // Keep refs in sync so onAuthStateChanged always reads the latest WelcomeScreen inputs
+  const welcomeGuestNameRef = useRef(welcomeGuestName);
+  const welcomePhotoRef = useRef(welcomePhoto);
+  const themeIndexRef = useRef(themeIndex);
+  const consentCheckedRef = useRef(consentChecked);
+  welcomeGuestNameRef.current = welcomeGuestName;
+  welcomePhotoRef.current = welcomePhoto;
+  themeIndexRef.current = themeIndex;
+  consentCheckedRef.current = consentChecked;
+
   // 1. Auth Listener & Profile Bootstrap (always lands on Hub, never auto-enters a room)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
@@ -225,14 +235,14 @@ export default function App() {
         let loadedProfile: PublicProfile;
         if (!profSnap.exists()) {
           const initialName = sanitizeGuestName(
-            welcomeGuestName || user.displayName || generateRandomGuestName()
+            welcomeGuestNameRef.current || user.displayName || generateRandomGuestName()
           );
           const safeName = initialName.length >= 2 ? initialName : generateRandomGuestName();
           const newProfile: PublicProfile = {
             uid: user.uid,
             guestName: safeName,
-            themeIndex,
-            photoDataUrl: welcomePhoto || '',
+            themeIndex: themeIndexRef.current,
+            photoDataUrl: welcomePhotoRef.current || '',
             isRegistered: isReg,
             isPublic: true,
             isOnline: true,
@@ -254,9 +264,13 @@ export default function App() {
           if (isReg && !existing.isRegistered) {
             updates.isRegistered = true;
           }
+          if (welcomePhotoRef.current && !existing.photoDataUrl) {
+            updates.photoDataUrl = welcomePhotoRef.current;
+          }
           await updateDoc(profRef, updates);
           loadedProfile = {
             ...existing,
+            photoDataUrl: (updates.photoDataUrl as string | undefined) ?? existing.photoDataUrl,
             isRegistered: isReg ? true : existing.isRegistered,
             isOnline: true,
           };
@@ -271,7 +285,7 @@ export default function App() {
         const privData = privSnap.exists() ? (privSnap.data() as PrivateAccount) : null;
         if (privData?.policyVersion === POLICY_VERSION) {
           setNeedsMandatoryCompliance(false);
-        } else if (justConsentedOnWelcomeRef.current || consentChecked) {
+        } else if (justConsentedOnWelcomeRef.current || consentCheckedRef.current) {
           await setDoc(privRef, {
             uid: user.uid,
             policyVersion: POLICY_VERSION,

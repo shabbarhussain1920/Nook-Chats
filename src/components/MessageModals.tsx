@@ -11,6 +11,7 @@ import {
   Video,
   VolumeX,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import { ReportReason, RoomMember } from '../types/nook';
 import { Avatar } from './Avatar';
@@ -184,6 +185,7 @@ export const PersonActionModal: React.FC<PersonDialogProps> = ({
   onToggleBlock,
 }) => {
   const [busy, setBusy] = useState(false);
+  const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
 
   if (!person) return null;
 
@@ -204,17 +206,39 @@ export const PersonActionModal: React.FC<PersonDialogProps> = ({
 
         <div className="p-5 space-y-4">
           <div className="flex items-center gap-3.5">
-            <Avatar
-              name={person.guestName}
-              themeIndex={person.themeIndex}
-              photoDataUrl={person.photoDataUrl}
-              size="lg"
-            />
+            <button
+              type="button"
+              onClick={() => setPhotoViewerOpen(true)}
+              className="relative group rounded-full cursor-pointer shrink-0 focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+              title={person.photoDataUrl ? `View ${person.guestName}'s photo` : `View ${person.guestName}'s badge`}
+              aria-label={`View ${person.guestName}'s photo`}
+            >
+              <Avatar
+                name={person.guestName}
+                themeIndex={person.themeIndex}
+                photoDataUrl={person.photoDataUrl}
+                size="lg"
+              />
+              {person.photoDataUrl ? (
+                <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xs flex items-center justify-center text-[var(--nook-primary)] group-hover:scale-110 transition-transform">
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </span>
+              ) : null}
+            </button>
             <div className="min-w-0">
               <p className="font-display font-bold text-lg truncate">{person.guestName}</p>
               <p className="text-xs text-[var(--nook-text-muted)]">
                 {person.isRegistered ? 'Registered Google Member' : 'Guest Member'}
               </p>
+              {person.photoDataUrl ? (
+                <button
+                  type="button"
+                  onClick={() => setPhotoViewerOpen(true)}
+                  className="mt-0.5 text-[11px] font-semibold text-[var(--nook-primary)] hover:underline cursor-pointer"
+                >
+                  Tap photo to view
+                </button>
+              ) : null}
             </div>
           </div>
 
@@ -312,6 +336,67 @@ export const PersonActionModal: React.FC<PersonDialogProps> = ({
               {isBlocked ? 'Unblock User' : 'Block User'}
             </button>
           </div>
+        </div>
+      </div>
+
+      <ProfilePhotoViewerModal
+        isOpen={photoViewerOpen}
+        guestName={person.guestName}
+        themeIndex={person.themeIndex}
+        photoDataUrl={person.photoDataUrl}
+        onClose={() => setPhotoViewerOpen(false)}
+      />
+    </div>
+  );
+};
+
+/* ========================
+ * Full-Screen Profile Photo Viewer Modal
+ * ======================== */
+export const ProfilePhotoViewerModal: React.FC<{
+  isOpen: boolean;
+  guestName: string;
+  themeIndex: number;
+  photoDataUrl?: string;
+  onClose: () => void;
+}> = ({ isOpen, guestName, themeIndex, photoDataUrl, onClose }) => {
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/85 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--nook-border)]">
+          <p className="font-display font-bold text-sm truncate">{guestName}</p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+            aria-label="Close photo"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 bg-black/90 flex flex-col items-center justify-center min-h-[260px]">
+          {photoDataUrl ? (
+            <img
+              src={photoDataUrl}
+              alt={`${guestName}'s profile photo`}
+              referrerPolicy="no-referrer"
+              className="max-w-full max-h-[70dvh] rounded-2xl object-contain"
+            />
+          ) : (
+            <div className="flex flex-col items-center gap-3 py-6">
+              <Avatar name={guestName} themeIndex={themeIndex} size="xl" />
+              <p className="text-xs text-white/70">No profile photo uploaded yet</p>
+            </div>
+          )}
         </div>
       </div>
     </div>

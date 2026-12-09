@@ -3,6 +3,7 @@ import {
   Ban,
   Camera,
   Check,
+  Eye,
   ImagePlus,
   LogOut,
   MessageSquarePlus,
@@ -19,6 +20,7 @@ import { compressImageFile } from '../utils/media';
 import { sanitizeGuestName } from '../utils/names';
 import { Avatar } from './Avatar';
 import { CameraCaptureModal } from './CameraCaptureModal';
+import { ProfilePhotoViewerModal } from './MessageModals';
 
 interface ProfileModalProps {
   isOpen: boolean;
@@ -80,6 +82,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [upgrading, setUpgrading] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
+  const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
   const [friendSearch, setFriendSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -219,58 +223,103 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <Avatar
-                      name={guestName || profile.guestName}
-                      themeIndex={themeIndex}
-                      photoDataUrl={photoDataUrl}
-                      size="lg"
-                    />
-                    <div className="min-w-0">
+                    <div className="relative shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setPhotoMenuOpen((prev) => !prev)}
+                        className="relative group rounded-full cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+                        title="Tap to take or upload profile photo"
+                        aria-label="Take or upload profile photo"
+                        aria-expanded={photoMenuOpen}
+                      >
+                        <Avatar
+                          name={guestName || profile.guestName}
+                          themeIndex={themeIndex}
+                          photoDataUrl={photoDataUrl}
+                          size="lg"
+                        />
+                        <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-2 border-[var(--nook-surface)] flex items-center justify-center shadow-xs group-hover:scale-110 transition-transform">
+                          <Camera className="w-3 h-3" />
+                        </span>
+                      </button>
+
+                      {photoMenuOpen ? (
+                        <>
+                          <div
+                            className="fixed inset-0 z-30"
+                            onClick={() => setPhotoMenuOpen(false)}
+                          />
+                          <div className="absolute left-0 top-full mt-1.5 z-40 w-48 rounded-2xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl p-1.5 space-y-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPhotoMenuOpen(false);
+                                setCameraOpen(true);
+                              }}
+                              className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+                            >
+                              <Camera className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
+                              Take Photo (Camera)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPhotoMenuOpen(false);
+                                fileRef.current?.click();
+                              }}
+                              className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+                            >
+                              <ImagePlus className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
+                              Upload Photo
+                            </button>
+                            {photoDataUrl ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPhotoMenuOpen(false);
+                                    setPhotoViewerOpen(true);
+                                  }}
+                                  className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
+                                  View Photo
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPhotoMenuOpen(false);
+                                    setPhotoDataUrl('');
+                                  }}
+                                  className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-red-500/10 text-red-600 dark:text-red-400 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Remove Photo
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
+                        </>
+                      ) : null}
+                    </div>
+                    <div className="min-w-0 flex-1">
                       <p className="font-display font-bold text-base truncate">
                         {guestName || profile.guestName}
                       </p>
                       <p className="text-xs text-[var(--nook-text-muted)] truncate">
                         {profile.isRegistered
                           ? `Registered${userEmail ? ` (${userEmail} · hidden in chat)` : ''}`
-                          : 'Guest Account'}
+                          : 'Guest Account · Tap photo to change'}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setCameraOpen(true)}
-                      className="w-9 h-9 rounded-xl bg-[var(--nook-surface-muted)] flex items-center justify-center hover:opacity-85 cursor-pointer"
-                      title="Snap photo"
-                    >
-                      <Camera className="w-4 h-4 text-[var(--nook-primary)]" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => fileRef.current?.click()}
-                      className="w-9 h-9 rounded-xl bg-[var(--nook-surface-muted)] flex items-center justify-center hover:opacity-85 cursor-pointer"
-                      title="Upload photo"
-                    >
-                      <ImagePlus className="w-4 h-4 text-[var(--nook-primary)]" />
-                    </button>
-                    {photoDataUrl ? (
-                      <button
-                        type="button"
-                        onClick={() => setPhotoDataUrl('')}
-                        className="w-9 h-9 rounded-xl bg-red-500/10 text-red-600 dark:text-red-400 flex items-center justify-center cursor-pointer"
-                        title="Remove photo"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    ) : null}
-                    <input
-                      ref={fileRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => void handleFile(e)}
-                    />
-                  </div>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => void handleFile(e)}
+                  />
                 </div>
 
                 <div className="space-y-1.5">
@@ -682,6 +731,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         title="Profile Photo Snap"
         onClose={() => setCameraOpen(false)}
         onCapturePhoto={(url) => setPhotoDataUrl(url)}
+      />
+
+      <ProfilePhotoViewerModal
+        isOpen={photoViewerOpen}
+        guestName={guestName || profile.guestName}
+        themeIndex={themeIndex}
+        photoDataUrl={photoDataUrl}
+        onClose={() => setPhotoViewerOpen(false)}
       />
     </div>
   );
