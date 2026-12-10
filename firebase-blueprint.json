@@ -7,6 +7,7 @@
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "guestName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "nookId": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-z0-9_]+$" },
         "themeIndex": { "type": "integer" },
         "photoDataUrl": { "type": "string", "maxLength": 260000 },
         "statusText": { "type": "string", "maxLength": 80 },
@@ -322,6 +323,40 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "roomId", "roomHostUid", "messageId", "reportedUid", "reportedName", "reporterUid", "reporterName", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "NookIdClaim": {
+      "title": "NookIdClaim",
+      "description": "Unique lowercase Nook ID handle reservation owned by a registered user.",
+      "type": "object",
+      "properties": {
+        "nookId": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-z0-9_]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nookId", "uid", "createdAt", "updatedAt"]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Immutable SHA-256 hash claim ensuring one username is never repeated or reused by another account.",
+      "type": "object",
+      "properties": {
+        "usernameHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["usernameHash", "uid", "createdAt"]
+    },
+    "EmailClaim": {
+      "title": "EmailClaim",
+      "description": "Immutable SHA-256 hash claim (zero PII) ensuring one email ID is never repeated or reused across accounts.",
+      "type": "object",
+      "properties": {
+        "emailHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["emailHash", "uid", "createdAt"]
     }
   },
   "firestore": {
@@ -392,6 +427,18 @@
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/ContentReport" },
       "description": "Flagged content reports for room hosts and global admins."
+    },
+    "/nookIds/{nookId}": {
+      "schema": { "$ref": "#/entities/NookIdClaim" },
+      "description": "Unique Nook ID handle reservations for registered users."
+    },
+    "/usernames/{usernameHash}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Immutable hashed username uniqueness registry preventing duplicate or reused usernames."
+    },
+    "/emailClaims/{emailHash}": {
+      "schema": { "$ref": "#/entities/EmailClaim" },
+      "description": "Immutable hashed email uniqueness registry (zero PII) preventing duplicate or reused emails."
     }
   }
 }

@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Clock,
   Lock,
+  LogOut,
   Mail,
   Maximize2,
   MessageSquarePlus,
@@ -285,6 +286,7 @@ interface DirectInboxModalProps {
   unreadDirectIds: Set<string>;
   profilesByUid: Map<string, PublicProfile>;
   blockedUids: Set<string>;
+  backgroundRoomName?: string | null;
   onClose: () => void;
   onUpgradeGoogle: () => void;
   onAcceptRequest: (chat: DirectChat) => Promise<void>;
@@ -312,6 +314,7 @@ export const DirectInboxModal: React.FC<DirectInboxModalProps> = ({
   unreadDirectIds,
   profilesByUid,
   blockedUids,
+  backgroundRoomName,
   onClose,
   onUpgradeGoogle,
   onAcceptRequest,
@@ -338,6 +341,9 @@ export const DirectInboxModal: React.FC<DirectInboxModalProps> = ({
     (c) => c.status === 'pending' && c.recipientUid === currentUid
   );
   const active = visibleChats.filter((c) => c.status === 'active');
+  const unreadActive = active
+    .filter((c) => unreadDirectIds.has(c.id))
+    .sort((a, b) => (b.lastMessageAt?.toMillis?.() || 0) - (a.lastMessageAt?.toMillis?.() || 0));
   const sent = visibleChats.filter(
     (c) => c.status === 'pending' && c.requesterUid === currentUid
   );
@@ -356,8 +362,14 @@ export const DirectInboxModal: React.FC<DirectInboxModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
-      <div className="w-full max-w-md max-h-[84dvh] flex flex-col rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md max-h-[84dvh] flex flex-col rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--nook-border)]">
           <div className="flex items-center gap-2">
             <Mail className="w-4 h-4 text-[var(--nook-primary)]" />
@@ -373,7 +385,65 @@ export const DirectInboxModal: React.FC<DirectInboxModalProps> = ({
           </button>
         </div>
 
+        {backgroundRoomName ? (
+          <div className="px-4 py-2 bg-emerald-500/10 border-b border-emerald-500/20 flex items-center gap-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+            <span className="truncate">
+              <strong>{backgroundRoomName}</strong> stays active in the background while you read &amp; reply.
+            </span>
+          </div>
+        ) : null}
+
         <div className="p-4 overflow-y-auto nook-scroll space-y-5">
+          {/* Highlighted New Unread Messages right at the top */}
+          {unreadActive.length > 0 ? (
+            <section className="space-y-2">
+              <h3 className="px-1 text-xs font-bold uppercase tracking-wider text-[var(--nook-primary)] flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[var(--nook-primary)] animate-pulse" />
+                New messages ({unreadActive.length})
+              </h3>
+              {unreadActive.map((chat) => {
+                const other = getOther(chat);
+                return (
+                  <button
+                    key={`unread-${chat.id}`}
+                    type="button"
+                    onClick={() => {
+                      onOpenChat(chat);
+                      onClose();
+                    }}
+                    className="w-full rounded-2xl p-3 bg-[var(--nook-primary-soft)] border border-[var(--nook-primary)]/40 hover:opacity-95 flex items-center justify-between gap-3 text-left cursor-pointer transition-opacity"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="relative shrink-0">
+                        <Avatar
+                          name={other.name}
+                          themeIndex={other.themeIndex}
+                          photoDataUrl={other.photo}
+                          size="sm"
+                        />
+                        {other.isOnline ? (
+                          <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-[var(--nook-surface)]" />
+                        ) : null}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold truncate text-[var(--nook-text)]">
+                          {other.name}
+                        </p>
+                        <p className="text-xs font-medium text-[var(--nook-text)]/85 truncate">
+                          {chat.lastMessageText || 'Sent you a new message'}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[10px] font-bold shrink-0">
+                      Reply
+                    </span>
+                  </button>
+                );
+              })}
+            </section>
+          ) : null}
+
           {/* Incoming Friend Requests */}
           {incomingFriendRequests.length > 0 ? (
             <section className="space-y-2">
@@ -2195,6 +2265,14 @@ interface DirectChatViewProps {
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
   onBackToRooms: () => void;
+  backgroundRoom?: {
+    id: string;
+    name: string;
+    unreadCount: number;
+    inVideoStage: boolean;
+  } | null;
+  onReturnToBackgroundRoom?: () => void;
+  onLeaveBackgroundRoom?: () => void;
   onSelectPerson: (person: {
     uid: string;
     guestName: string;
@@ -2243,6 +2321,9 @@ export const DirectChatView: React.FC<DirectChatViewProps> = ({
   sidebarCollapsed,
   onToggleSidebar,
   onBackToRooms,
+  backgroundRoom,
+  onReturnToBackgroundRoom,
+  onLeaveBackgroundRoom,
   onSelectPerson,
   onBlockUser,
   onStartCall,
@@ -2277,6 +2358,54 @@ export const DirectChatView: React.FC<DirectChatViewProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 min-w-0 bg-[var(--nook-bg)]">
+      {/* Running Background Group Bar (lets user jump back into their active room in one tap) */}
+      {backgroundRoom && onReturnToBackgroundRoom ? (
+        <div className="border-b border-emerald-500/25 bg-emerald-500/10 px-2.5 sm:px-5 py-1.5 flex items-center justify-between gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onReturnToBackgroundRoom}
+            className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
+            title={`Return to ${backgroundRoom.name}`}
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+            <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-200 truncate group-hover:underline">
+              Group active: {backgroundRoom.name}
+            </span>
+            {backgroundRoom.inVideoStage ? (
+              <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+                In Call
+              </span>
+            ) : null}
+            {backgroundRoom.unreadCount > 0 ? (
+              <span className="px-1.5 py-0.5 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[10px] font-bold shrink-0">
+                {backgroundRoom.unreadCount} new
+              </span>
+            ) : null}
+          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onReturnToBackgroundRoom}
+              className="px-2.5 py-1 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <ArrowLeft className="w-3 h-3" />
+              Return to Group
+            </button>
+            {onLeaveBackgroundRoom ? (
+              <button
+                type="button"
+                onClick={onLeaveBackgroundRoom}
+                className="px-2 py-1 rounded-full border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                title={`Leave ${backgroundRoom.name}`}
+              >
+                <LogOut className="w-3 h-3" />
+                <span className="hidden sm:inline">Leave</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
       {/* Sleek Responsive WhatsApp-Style Header */}
       <div className="border-b border-[var(--nook-border)] bg-[var(--nook-surface)] px-2.5 sm:px-5 py-2 sm:py-2.5 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
@@ -2295,12 +2424,22 @@ export const DirectChatView: React.FC<DirectChatViewProps> = ({
 
           <button
             type="button"
-            onClick={onBackToRooms}
+            onClick={
+              backgroundRoom && onReturnToBackgroundRoom
+                ? onReturnToBackgroundRoom
+                : onBackToRooms
+            }
             className="w-8 h-8 sm:w-9 sm:h-9 lg:w-auto lg:px-2.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold inline-flex items-center justify-center gap-1 hover:opacity-85 cursor-pointer shrink-0"
-            title="Back to Rooms"
+            title={
+              backgroundRoom && onReturnToBackgroundRoom
+                ? `Back to ${backgroundRoom.name}`
+                : 'Back to Rooms'
+            }
           >
             <ArrowLeft className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
-            <span className="hidden lg:inline">Rooms</span>
+            <span className="hidden lg:inline">
+              {backgroundRoom && onReturnToBackgroundRoom ? 'Back to Group' : 'Rooms'}
+            </span>
           </button>
 
           <button

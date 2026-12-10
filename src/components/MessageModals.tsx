@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AtSign,
   Ban,
   CheckCircle2,
   Flag,
@@ -157,6 +158,7 @@ interface PersonDialogProps {
   person: {
     uid: string;
     guestName: string;
+    nookId?: string;
     themeIndex: number;
     photoDataUrl?: string;
     isRegistered: boolean;
@@ -240,8 +242,15 @@ export const PersonActionModal: React.FC<PersonDialogProps> = ({
               ) : null}
             </button>
 
-            <div className="space-y-1 max-w-full px-2">
+            <div className="space-y-1.5 max-w-full px-2">
               <p className="font-display font-bold text-lg truncate">{person.guestName}</p>
+              {person.isRegistered && person.nookId ? (
+                <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--nook-primary-soft)] border border-[var(--nook-primary)]/30 text-[11px] font-semibold text-[var(--nook-primary)]">
+                  <AtSign className="w-3 h-3 shrink-0" />
+                  <span className="font-mono-tabular">{person.nookId}</span>
+                  <span className="text-[10px] opacity-75 font-sans">· Nook ID</span>
+                </div>
+              ) : null}
               {person.isRegistered ? (
                 <p
                   className={`text-xs leading-snug break-words ${
@@ -801,6 +810,7 @@ export const ConfirmDialog: React.FC<{
   title: string;
   message: string;
   confirmLabel: string;
+  cancelLabel?: string;
   destructive?: boolean;
   onConfirm: () => Promise<void> | void;
   onCancel: () => void;
@@ -809,6 +819,7 @@ export const ConfirmDialog: React.FC<{
   title,
   message,
   confirmLabel,
+  cancelLabel = 'Cancel',
   destructive = false,
   onConfirm,
   onCancel,
@@ -818,8 +829,16 @@ export const ConfirmDialog: React.FC<{
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-      <div className="w-full max-w-sm rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl p-6 space-y-4">
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      onClick={() => {
+        if (!busy) onCancel();
+      }}
+    >
+      <div
+        className="w-full max-w-sm rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl p-6 space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
         <h3 className="font-display font-bold text-lg">{title}</h3>
         <p className="text-sm text-[var(--nook-text-muted)] leading-relaxed">{message}</p>
         <div className="flex items-center justify-end gap-2 pt-1">
@@ -827,9 +846,9 @@ export const ConfirmDialog: React.FC<{
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="px-4 py-2 rounded-xl border border-[var(--nook-border)] text-xs font-semibold cursor-pointer"
+            className="px-4 py-2 rounded-xl border border-[var(--nook-border)] text-xs font-semibold cursor-pointer hover:bg-[var(--nook-surface-muted)]"
           >
-            Cancel
+            {cancelLabel}
           </button>
           <button
             type="button"

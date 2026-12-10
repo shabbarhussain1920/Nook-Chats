@@ -9,6 +9,7 @@ export type ReportReason = 'Spam' | 'Harassment' | 'Inappropriate content' | 'Ha
 export interface PublicProfile {
   uid: string;
   guestName: string;
+  nookId?: string;
   themeIndex: number;
   photoDataUrl?: string;
   statusText?: string;

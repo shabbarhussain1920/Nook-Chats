@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AtSign,
   Camera,
   Check,
   ImagePlus,
@@ -10,12 +11,13 @@ import {
 } from 'lucide-react';
 import { BADGE_THEMES } from '../constants/themes';
 import { compressImageFile } from '../utils/media';
-import { sanitizeGuestName } from '../utils/names';
+import { isValidNookId, sanitizeGuestName, sanitizeNookId } from '../utils/names';
 import { Avatar } from './Avatar';
 import { CameraCaptureModal } from './CameraCaptureModal';
 
 export interface JoinConfirmPayload {
   guestName: string;
+  nookId: string;
   photoDataUrl: string;
   statusText: string;
 }
@@ -25,6 +27,7 @@ interface JoinConfirmModalProps {
   mode: 'guest' | 'registered';
   isNewRegisteredProfile?: boolean;
   initialName: string;
+  initialNookId?: string;
   initialPhotoDataUrl: string;
   initialStatusText?: string;
   themeIndex: number;
@@ -40,6 +43,7 @@ export const JoinConfirmModal: React.FC<JoinConfirmModalProps> = ({
   mode,
   isNewRegisteredProfile = false,
   initialName,
+  initialNookId = '',
   initialPhotoDataUrl,
   initialStatusText = '',
   themeIndex,
@@ -50,6 +54,7 @@ export const JoinConfirmModal: React.FC<JoinConfirmModalProps> = ({
   onProceed,
 }) => {
   const [name, setName] = useState(initialName);
+  const [nookId, setNookId] = useState(initialNookId);
   const [photoDataUrl, setPhotoDataUrl] = useState(initialPhotoDataUrl);
   const [statusText, setStatusText] = useState(initialStatusText);
   const [isEditing, setIsEditing] = useState(startInEditMode);
@@ -62,12 +67,21 @@ export const JoinConfirmModal: React.FC<JoinConfirmModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setName(initialName);
+    setNookId(sanitizeNookId(initialNookId));
     setPhotoDataUrl(initialPhotoDataUrl);
     setStatusText(initialStatusText);
     const cleaned = sanitizeGuestName(initialName);
-    setIsEditing(startInEditMode || cleaned.length < 2);
+    const cleanedId = sanitizeNookId(initialNookId);
+    const needsNookIdEdit = mode === 'registered' && !isValidNookId(cleanedId);
+    setIsEditing(startInEditMode || cleaned.length < 2 || needsNookIdEdit);
     setLocalError(null);
-  }, [isOpen, initialName, initialPhotoDataUrl, initialStatusText, startInEditMode]);
+  }, [isOpen, mode, initialName, initialNookId, initialPhotoDataUrl, initialStatusText, startInEditMode]);
+
+  useEffect(() => {
+    if (error && isOpen) {
+      setIsEditing(true);
+    }
+  }, [error, isOpen]);
 
   useEffect(() => {
     if (isOpen && isEditing) {
@@ -78,6 +92,7 @@ export const JoinConfirmModal: React.FC<JoinConfirmModalProps> = ({
   if (!isOpen) return null;
 
   const cleanedName = sanitizeGuestName(name);
+  const cleanedNookId = sanitizeNookId(nookId);
   const cleanedStatus = statusText.trim().slice(0, 80);
   const isRegistered = mode === 'registered';
   const themeName = BADGE_THEMES[themeIndex]?.name || 'Warm';
@@ -105,8 +120,16 @@ export const JoinConfirmModal: React.FC<JoinConfirmModalProps> = ({
       window.requestAnimationFrame(() => nameInputRef.current?.focus());
       return;
     }
+    if (isRegistered && !isValidNookId(cleanedNookId)) {
+      setIsEditing(true);
+      setLocalError(
+        'Please choose a unique Nook ID (3–20 characters, lowercase letters, numbers, or underscores).'
+      );
+      return;
+    }
     void onProceed({
       guestName: cleanedName,
+      nookId: isRegistered ? cleanedNookId : '',
       photoDataUrl,
       statusText: isRegistered ? cleanedStatus : '',
     });
@@ -170,13 +193,20 @@ export const JoinConfirmModal: React.FC<JoinConfirmModalProps> = ({
                   ) : null}
                 </div>
 
-                <div className="space-y-1 max-w-full">
+                <div className="space-y-1.5 max-w-full">
                   <p className="text-xs text-[var(--nook-text-muted)]">
                     {isRegistered ? 'You are joining as registered user' : 'You are joining as guest name'}
                   </p>
                   <p className="font-display font-extrabold text-xl tracking-tight text-[var(--nook-text)] break-words">
                     {cleanedName}
                   </p>
+                  {isRegistered && cleanedNookId ? (
+                    <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--nook-primary-soft)] border border-[var(--nook-primary)]/30 text-xs font-semibold text-[var(--nook-primary)]">
+                      <AtSign className="w-3 h-3" />
+                      <span className="font-mono-tabular">{cleanedNookId}</span>
+                      <span className="text-[10px] opacity-75 font-sans">· Unique Nook ID</span>
+                    </div>
+                  ) : null}
                   <p className="text-xs text-[var(--nook-text-muted)]">
                     {photoDataUrl ? 'Custom profile photo' : `${themeName} initials avatar`}
                   </p>
@@ -281,6 +311,40 @@ export const JoinConfirmModal: React.FC<JoinConfirmModalProps> = ({
                     className="w-full h-11 px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
                   />
                 </div>
+
+                {/* Unique Nook ID (Registered Users Only) */}
+                {isRegistered ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <label htmlFor="confirm-nook-id-input" className="font-semibold text-[var(--nook-text)]">
+                        Choose your unique Nook ID
+                      </label>
+                      <span className="font-mono-tabular text-[var(--nook-text-muted)]">
+                        {cleanedNookId.length}/20
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-[var(--nook-primary)] pointer-events-none">
+                        @
+                      </span>
+                      <input
+                        id="confirm-nook-id-input"
+                        type="text"
+                        maxLength={20}
+                        value={nookId}
+                        onChange={(e) => {
+                          setNookId(sanitizeNookId(e.target.value));
+                          if (localError) setLocalError(null);
+                        }}
+                        placeholder="your_nook_id"
+                        className="w-full h-11 pl-8 pr-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm font-mono-tabular font-medium focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+                      />
+                    </div>
+                    <p className="text-[11px] text-[var(--nook-text-muted)]">
+                      3–20 lowercase letters, numbers, or underscores. Shown when others open your profile.
+                    </p>
+                  </div>
+                ) : null}
 
                 {/* One-Liner Status (Registered Users) */}
                 {isRegistered ? (

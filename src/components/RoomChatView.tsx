@@ -191,10 +191,10 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 min-w-0 bg-[var(--nook-bg)]">
-      {/* Responsive Room Header: Two clear rows on mobile, single spacious row on md+ */}
+      {/* Responsive Room Header: Two clear rows below xl so controls never clip, single row on xl+ */}
       <div className="border-b border-[var(--nook-border)] bg-[var(--nook-surface)] px-2.5 sm:px-5 py-2 sm:py-2.5 space-y-2 shrink-0">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
-          {/* Row 1 (mobile) / Left Identity Cluster (desktop) */}
+        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2">
+          {/* Row 1 (below xl) / Left Identity Cluster (xl+) */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             {/* Desktop Sidebar Collapse/Expand */}
             <button
@@ -235,7 +235,7 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
                 <h2 className="font-display font-bold text-sm sm:text-base truncate leading-tight">
                   {room.name}
                 </h2>
-                <span className="hidden xl:inline text-xs text-[var(--nook-text-muted)] shrink-0">
+                <span className="hidden 2xl:inline text-xs text-[var(--nook-text-muted)] shrink-0">
                   · 24h messages
                 </span>
               </div>
@@ -269,25 +269,25 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
             </button>
           </div>
 
-          {/* Row 2 (mobile action bar) / Right Action Cluster (desktop) */}
-          <div className="flex items-center justify-between md:justify-end gap-1.5 pt-1.5 md:pt-0 border-t border-[var(--nook-border)]/60 md:border-t-0 shrink-0">
-            <div className="flex items-center gap-1.5">
+          {/* Row 2 (action bar below xl) / Right Action Cluster (xl+) */}
+          <div className="flex flex-wrap items-center justify-between xl:justify-end gap-1.5 pt-1.5 xl:pt-0 border-t border-[var(--nook-border)]/60 xl:border-t-0 min-w-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setParticipantsOpen(true)}
-                className="inline-flex items-center gap-1.5 h-8 md:h-9 px-2.5 md:px-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold hover:opacity-85 cursor-pointer whitespace-nowrap"
-                title="View online participants"
+                className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2 sm:px-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold hover:opacity-85 cursor-pointer whitespace-nowrap"
+                title={`${visibleOnlineMembers.length} online — view participants`}
               >
-                <Users className="w-3.5 h-3.5 md:w-4 md:h-4 text-[var(--nook-primary)] shrink-0" />
+                <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--nook-primary)] shrink-0" />
                 <span className="font-mono-tabular">{visibleOnlineMembers.length}</span>
-                <span>online</span>
+                <span className="hidden sm:inline">online</span>
               </button>
 
               {blockedUids.size > 0 ? (
                 <button
                   type="button"
                   onClick={onOpenBlockedTab}
-                  className="inline-flex items-center gap-1 h-8 md:h-9 px-2 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1 h-8 sm:h-9 px-2 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold cursor-pointer whitespace-nowrap"
                   title="Manage blocked users"
                 >
                   <Ban className="w-3.5 h-3.5 shrink-0" />
@@ -296,19 +296,19 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
               ) : null}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-end gap-1.5 ml-auto">
               {room.videoEnabled ? (
                 inVideoStage ? (
                   <button
                     type="button"
                     onClick={() => handleToggleStage(false)}
-                    className="inline-flex items-center gap-1.5 h-8 md:h-9 px-2.5 md:px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-emerald-600 text-white"
+                    className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-emerald-600 text-white shrink-0"
                     title="Leave live call"
                   >
                     {stageInitialVideo ? (
-                      <Video className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                      <Video className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                     ) : (
-                      <Phone className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                      <Phone className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                     )}
                     <span>In Call</span>
                   </button>
@@ -317,19 +317,19 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleToggleStage(true, false)}
-                      className="inline-flex items-center gap-1.5 h-8 md:h-9 px-2.5 md:px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-[var(--nook-text)] hover:opacity-85"
+                      className="inline-flex items-center gap-1 sm:gap-1.5 h-8 sm:h-9 px-2 sm:px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-[var(--nook-text)] hover:opacity-85 shrink-0"
                       title="Join group call with voice only (no video)"
                     >
-                      <Phone className="w-3.5 h-3.5 md:w-4 md:h-4 text-[var(--nook-primary)] shrink-0" />
+                      <Phone className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--nook-primary)] shrink-0" />
                       <span>Voice</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleToggleStage(true, true)}
-                      className="inline-flex items-center gap-1.5 h-8 md:h-9 px-2.5 md:px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] hover:opacity-90"
+                      className="inline-flex items-center gap-1 sm:gap-1.5 h-8 sm:h-9 px-2 sm:px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] hover:opacity-90 shrink-0"
                       title="Join group call with video"
                     >
-                      <Video className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                      <Video className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                       <span>Video</span>
                     </button>
                   </>
@@ -339,7 +339,7 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
               <button
                 type="button"
                 onClick={onToggleJoinLeaveAlerts}
-                className={`inline-flex items-center justify-center gap-1 h-8 md:h-9 px-2 md:px-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors shrink-0 ${
+                className={`inline-flex items-center justify-center gap-1 h-8 sm:h-9 px-2 sm:px-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors shrink-0 ${
                   showJoinLeaveAlerts
                     ? 'bg-[var(--nook-primary-soft)] border-[var(--nook-primary)]/30 text-[var(--nook-primary)]'
                     : 'bg-[var(--nook-surface-muted)] border-[var(--nook-border)] text-[var(--nook-text-muted)]'
@@ -357,37 +357,13 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
                 aria-pressed={showJoinLeaveAlerts}
               >
                 {showJoinLeaveAlerts ? (
-                  <Bell className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                  <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 ) : (
-                  <BellOff className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                  <BellOff className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 )}
-                <span className="hidden xl:inline">
+                <span className="hidden 2xl:inline">
                   {showJoinLeaveAlerts ? 'Alerts On' : 'Alerts Off'}
                 </span>
-              </button>
-
-              {canDeleteRoom ? (
-                <button
-                  type="button"
-                  onClick={() => onDeleteRoom?.(room)}
-                  className="inline-flex items-center justify-center gap-1 h-8 md:h-9 px-2.5 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold hover:bg-red-500/20 cursor-pointer whitespace-nowrap"
-                  title="Delete room"
-                  aria-label="Delete room"
-                >
-                  <Trash2 className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
-                  <span className="hidden sm:inline">Delete</span>
-                </button>
-              ) : null}
-
-              <button
-                type="button"
-                onClick={onLeaveRoom}
-                className="inline-flex items-center justify-center gap-1 h-8 md:h-9 px-2.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold hover:bg-red-500/10 hover:text-red-700 dark:hover:text-red-300 hover:border-red-500/30 cursor-pointer transition-colors whitespace-nowrap"
-                title="Leave this group"
-                aria-label="Leave this group"
-              >
-                <LogOut className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
-                <span>Leave</span>
               </button>
 
               <button
@@ -396,7 +372,7 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
                   setSearchOpen((prev) => !prev);
                   if (searchOpen) setSearchQuery('');
                 }}
-                className={`w-8 h-8 md:w-9 md:h-9 rounded-xl flex items-center justify-center border cursor-pointer shrink-0 ${
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center border cursor-pointer shrink-0 ${
                   searchOpen
                     ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-transparent'
                     : 'bg-[var(--nook-surface-muted)] border-[var(--nook-border)]'
@@ -404,7 +380,31 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
                 title="Search messages"
                 aria-label="Search messages"
               >
-                <Search className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+
+              {canDeleteRoom ? (
+                <button
+                  type="button"
+                  onClick={() => onDeleteRoom?.(room)}
+                  className="inline-flex items-center justify-center gap-1 h-8 sm:h-9 px-2 sm:px-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-700 dark:text-red-300 text-xs font-semibold hover:bg-red-500/20 cursor-pointer whitespace-nowrap shrink-0"
+                  title="Delete room"
+                  aria-label="Delete room"
+                >
+                  <Trash2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span className="hidden md:inline">Delete</span>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={onLeaveRoom}
+                className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 text-xs font-semibold hover:bg-red-500/20 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                title="Leave this group"
+                aria-label="Leave this group"
+              >
+                <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span>Leave</span>
               </button>
             </div>
           </div>

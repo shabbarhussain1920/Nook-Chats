@@ -80,7 +80,14 @@ import {
   StickerPayload,
   StickerShape,
 } from './types/nook';
-import { sanitizeGuestName } from './utils/names';
+import {
+  hashEmailKey,
+  hashUsernameKey,
+  isValidNookId,
+  sanitizeGuestName,
+  sanitizeNookId,
+  suggestNookId,
+} from './utils/names';
 
 type ActiveView =
   | { kind: 'hub' }
@@ -101,11 +108,20 @@ type JoinConfirmState =
       isNewProfile: boolean;
       existingProfile: PublicProfile | null;
       initialName: string;
+      initialNookId: string;
       initialPhotoDataUrl: string;
       initialStatusText: string;
       themeIndex: number;
       startInEditMode: boolean;
     };
+
+type LeaveRoomPromptState = {
+  roomId: string;
+  roomName: string;
+  nextAction:
+    | { kind: 'hub' }
+    | { kind: 'room'; roomId: string; notifyOverride?: boolean };
+};
 
 function pairId(a: string, b: string): string {
   return a < b ? `${a}_${b}` : `${b}_${a}`;
@@ -149,9 +165,12 @@ export default function App() {
   const [joinConfirmError, setJoinConfirmError] = useState<string | null>(null);
   const justConsentedOnWelcomeRef = useRef(false);
   const awaitingGoogleConfirmRef = useRef(false);
+  const awaitingGuestConfirmRef = useRef(false);
 
-  // App Navigation & Modals
+  // App Navigation, Persistent Joined Group & Modals
   const [activeView, setActiveView] = useState<ActiveView>({ kind: 'hub' });
+  const [joinedRoomId, setJoinedRoomId] = useState<string | null>(null);
+  const [leaveRoomPrompt, setLeaveRoomPrompt] = useState<LeaveRoomPromptState | null>(null);
   const [showJoinLeaveAlerts, setShowJoinLeaveAlerts] = useState<boolean>(
     () => localStorage.getItem('nook_join_leave_alerts') !== 'false'
   );
@@ -238,11 +257,19 @@ export default function App() {
     localStorage.setItem('nook_dark', String(isDark));
   }, [effectiveThemeIndex, themeIndex, isDark]);
 
-  // Refs for fresh state during room join/leave transitions
+  // Refs for fresh state during room join/leave transitions & mobile-app Back handling
   const activeViewRef = useRef<ActiveView>(activeView);
   activeViewRef.current = activeView;
+  const joinedRoomIdRef = useRef<string | null>(joinedRoomId);
+  joinedRoomIdRef.current = joinedRoomId;
+  const leaveRoomPromptRef = useRef<LeaveRoomPromptState | null>(leaveRoomPrompt);
+  leaveRoomPromptRef.current = leaveRoomPrompt;
   const roomsRef = useRef<Room[]>(rooms);
   roomsRef.current = rooms;
+  const directChatsRef = useRef<DirectChat[]>(directChats);
+  directChatsRef.current = directChats;
+  const publicProfilesRef = useRef<PublicProfile[]>(publicProfiles);
+  publicProfilesRef.current = publicProfiles;
   const profileRef = useRef<PublicProfile | null>(profile);
   profileRef.current = profile;
   const firebaseUserRef = useRef<User | null>(firebaseUser);
@@ -252,10 +279,180 @@ export default function App() {
   const activeRoomMutesRef = useRef<RoomMute[]>(activeRoomMutes);
   activeRoomMutesRef.current = activeRoomMutes;
   const lastRoomNoticeRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
+  const inboxOpenRef = useRef(inboxOpen);
+  inboxOpenRef.current = inboxOpen;
+  const roomsDrawerOpenRef = useRef(roomsDrawerOpen);
+  roomsDrawerOpenRef.current = roomsDrawerOpen;
+  const createRoomOpenRef = useRef(createRoomOpen);
+  createRoomOpenRef.current = createRoomOpen;
+  const profileModalOpenRef = useRef(profileModalState.open);
+  profileModalOpenRef.current = profileModalState.open;
+  const moderationOpenRef = useRef(moderationOpen);
+  moderationOpenRef.current = moderationOpen;
+  const legalModalOpenRef = useRef(legalModalOpen);
+  legalModalOpenRef.current = legalModalOpen;
+  const selectedPersonRef = useRef(selectedPerson);
+  selectedPersonRef.current = selectedPerson;
+  const reportTargetRef = useRef(reportTarget);
+  reportTargetRef.current = reportTarget;
+  const muteTargetRef = useRef(muteTarget);
+  muteTargetRef.current = muteTarget;
+  const blockConfirmTargetRef = useRef(blockConfirmTarget);
+  blockConfirmTargetRef.current = blockConfirmTarget;
+  const deleteRoomTargetRef = useRef(deleteRoomTarget);
+  deleteRoomTargetRef.current = deleteRoomTarget;
+  const activeDirectCallRef = useRef(activeDirectCall);
+  activeDirectCallRef.current = activeDirectCall;
+  const activeFriendCallIdRef = useRef(activeFriendCallId);
+  activeFriendCallIdRef.current = activeFriendCallId;
 
   useEffect(() => {
     localStorage.setItem('nook_join_leave_alerts', String(showJoinLeaveAlerts));
   }, [showJoinLeaveAlerts]);
+
+  // Unique Username, Nook ID & Email Registry Helpers (Database-enforced non-repeatable identity)
+  const claimUniqueUsername = useCallback(async (uid: string, name: string): Promise<void> => {
+    const cleaned = sanitizeGuestName(name);
+    if (cleaned.length < 2 || cleaned.length > 24) {
+      throw new Error('Name must be between 2 and 24 characters.');
+    }
+    const lowerTarget = cleaned.toLowerCase();
+    const hash = await hashUsernameKey(cleaned);
+    const claimRef = doc(db, 'usernames', hash);
+    const snap = await getDoc(claimRef);
+    if (snap.exists()) {
+      const ownerUid = (snap.data() as { uid?: string }).uid;
+      if (ownerUid && ownerUid !== uid) {
+        throw new Error(
+          'This username is already taken and cannot be reused. Please choose a different name.'
+        );
+      }
+      return;
+    }
+
+    // Also guard against legacy profiles created before the usernames registry
+    let existingProfiles = publicProfilesRef.current;
+    if (existingProfiles.length === 0) {
+      const allSnap = await getDocs(
+        query(collection(db, 'publicProfiles'), where('isPublic', '==', true))
+      ).catch(() => null);
+      if (allSnap) {
+        existingProfiles = allSnap.docs.map((d) => d.data() as PublicProfile);
+      }
+    }
+    const conflict = existingProfiles.find(
+      (p) => p.uid !== uid && sanitizeGuestName(p.guestName).toLowerCase() === lowerTarget
+    );
+    if (conflict) {
+      throw new Error(
+        'This username is already taken and cannot be reused. Please choose a different name.'
+      );
+    }
+
+    try {
+      await setDoc(claimRef, {
+        usernameHash: hash,
+        uid,
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      throw new Error(
+        'This username is already taken and cannot be reused. Please choose a different name.'
+      );
+    }
+  }, []);
+
+  const claimUniqueNookId = useCallback(
+    async (uid: string, desiredNookId: string, previousNookId?: string): Promise<string> => {
+      const clean = sanitizeNookId(desiredNookId);
+      if (!isValidNookId(clean)) {
+        throw new Error(
+          'Nook ID must be 3–20 characters using lowercase letters, numbers, or underscores.'
+        );
+      }
+      const prevClean = previousNookId ? sanitizeNookId(previousNookId) : '';
+      const claimRef = doc(db, 'nookIds', clean);
+      const snap = await getDoc(claimRef);
+      if (snap.exists()) {
+        const ownerUid = (snap.data() as { uid?: string }).uid;
+        if (ownerUid && ownerUid !== uid) {
+          throw new Error(
+            `Nook ID @${clean} is already taken. Please choose a different unique Nook ID.`
+          );
+        }
+      } else {
+        try {
+          await setDoc(claimRef, {
+            nookId: clean,
+            uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          throw new Error(
+            `Nook ID @${clean} is already taken. Please choose a different unique Nook ID.`
+          );
+        }
+      }
+
+      if (prevClean && prevClean !== clean && isValidNookId(prevClean)) {
+        void deleteDoc(doc(db, 'nookIds', prevClean)).catch(() => {});
+      }
+      return clean;
+    },
+    []
+  );
+
+  const claimAutoNookId = useCallback(
+    async (uid: string, name: string, email?: string | null): Promise<string> => {
+      const base = suggestNookId(name, email);
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const candidate =
+          attempt === 0
+            ? base
+            : `${base.slice(0, 15)}_${Math.floor(100 + Math.random() * 900)}`.slice(0, 20);
+        try {
+          return await claimUniqueNookId(uid, candidate);
+        } catch {
+          // Try another suffix
+        }
+      }
+      const fallback = `nook_${uid.slice(0, 8).toLowerCase().replace(/[^a-z0-9]/g, 'x')}`;
+      return claimUniqueNookId(uid, fallback);
+    },
+    [claimUniqueNookId]
+  );
+
+  const claimUniqueEmail = useCallback(
+    async (uid: string, emailValue: string | null | undefined): Promise<void> => {
+      const normalized = (emailValue || '').trim().toLowerCase();
+      if (!normalized) return;
+      const hash = await hashEmailKey(normalized);
+      const claimRef = doc(db, 'emailClaims', hash);
+      const snap = await getDoc(claimRef);
+      if (snap.exists()) {
+        const ownerUid = (snap.data() as { uid?: string }).uid;
+        if (ownerUid && ownerUid !== uid) {
+          throw new Error(
+            'This email address is already registered to another account and cannot be reused.'
+          );
+        }
+        return;
+      }
+      try {
+        await setDoc(claimRef, {
+          emailHash: hash,
+          uid,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        throw new Error(
+          'This email address is already registered to another account and cannot be reused.'
+        );
+      }
+    },
+    []
+  );
 
   const postRoomSystemEvent = useCallback(
     async (roomId: string, action: 'join' | 'leave', notifyOverride?: boolean) => {
@@ -319,38 +516,239 @@ export default function App() {
     []
   );
 
-  // Browser back returns to Hub (and posts leave notice if currently inside a room)
-  useEffect(() => {
-    const onPopState = () => {
-      const prev = activeViewRef.current;
-      if (prev.kind === 'room') {
-        void postRoomSystemEvent(prev.roomId, 'leave');
-      }
-      activeViewRef.current = { kind: 'hub' };
-      setActiveView({ kind: 'hub' });
+  // Explicit Room Lifecycle Helpers (keep group active in background when viewing 1-to-1 chats!)
+  const enterRoomImmediate = useCallback(
+    (roomId: string, notifyOverride?: boolean) => {
+      joinedRoomIdRef.current = roomId;
+      setJoinedRoomId(roomId);
       setInVideoStage(false);
+      const next: ActiveView = { kind: 'room', roomId };
+      activeViewRef.current = next;
+      setActiveView(next);
+      void postRoomSystemEvent(roomId, 'join', notifyOverride);
+    },
+    [postRoomSystemEvent]
+  );
+
+  const leaveCurrentRoom = useCallback(
+    (goTo: ActiveView = { kind: 'hub' }, showLeftToast = true) => {
+      const prevRoomId = joinedRoomIdRef.current;
+      const prevRoomName = prevRoomId
+        ? roomsRef.current.find((r) => r.id === prevRoomId)?.name
+        : undefined;
+      if (prevRoomId) {
+        void postRoomSystemEvent(prevRoomId, 'leave');
+      }
+      joinedRoomIdRef.current = null;
+      setJoinedRoomId(null);
+      setInVideoStage(false);
+      activeViewRef.current = goTo;
+      setActiveView(goTo);
+      if (showLeftToast && prevRoomName) {
+        showToast(`Left "${prevRoomName}".`);
+      }
+    },
+    [postRoomSystemEvent, showToast]
+  );
+
+  const requestLeaveRoomPrompt = useCallback(
+    (
+      nextAction:
+        | { kind: 'hub' }
+        | { kind: 'room'; roomId: string; notifyOverride?: boolean }
+    ) => {
+      const currentRoomId = joinedRoomIdRef.current;
+      if (!currentRoomId) {
+        if (nextAction.kind === 'room') {
+          enterRoomImmediate(nextAction.roomId, nextAction.notifyOverride);
+        } else {
+          activeViewRef.current = { kind: 'hub' };
+          setActiveView({ kind: 'hub' });
+        }
+        return;
+      }
+      const roomName =
+        roomsRef.current.find((r) => r.id === currentRoomId)?.name || 'this group';
+      setLeaveRoomPrompt({ roomId: currentRoomId, roomName, nextAction });
+    },
+    [enterRoomImmediate]
+  );
+
+  const returnToBackgroundRoom = useCallback(() => {
+    const activeJoined = joinedRoomIdRef.current;
+    if (!activeJoined) return;
+    const next: ActiveView = { kind: 'room', roomId: activeJoined };
+    activeViewRef.current = next;
+    setActiveView(next);
+  }, []);
+
+  // Mobile-App-Like Browser Stability: trap browser Back inside the app and warn before accidental close
+  useEffect(() => {
+    if (!firebaseUser || !profile) return;
+
+    try {
+      window.history.replaceState({ nookRoot: true }, '', window.location.href);
+      window.history.pushState({ nookApp: true }, '', window.location.href);
+    } catch {
+      // Ignore history API restrictions in sandboxed environments
+    }
+
+    const onPopState = () => {
+      // Always re-push sentinel so the browser NEVER leaves the app like a regular website
+      try {
+        window.history.pushState({ nookApp: true }, '', window.location.href);
+      } catch {
+        // Ignore history restrictions
+      }
+
+      // 1. Close topmost open modal/drawer first (just like a native mobile app)
+      if (leaveRoomPromptRef.current) {
+        setLeaveRoomPrompt(null);
+        return;
+      }
+      if (deleteRoomTargetRef.current) {
+        setDeleteRoomTarget(null);
+        return;
+      }
+      if (blockConfirmTargetRef.current) {
+        setBlockConfirmTarget(null);
+        return;
+      }
+      if (muteTargetRef.current) {
+        setMuteTarget(null);
+        return;
+      }
+      if (reportTargetRef.current) {
+        setReportTarget(null);
+        return;
+      }
+      if (selectedPersonRef.current) {
+        setSelectedPerson(null);
+        return;
+      }
+      if (inboxOpenRef.current) {
+        setInboxOpen(false);
+        return;
+      }
+      if (roomsDrawerOpenRef.current) {
+        setRoomsDrawerOpen(false);
+        return;
+      }
+      if (createRoomOpenRef.current) {
+        setCreateRoomOpen(false);
+        return;
+      }
+      if (profileModalOpenRef.current) {
+        setPreviewThemeIndex(null);
+        setProfileModalState({ open: false, tab: 'profile' });
+        return;
+      }
+      if (moderationOpenRef.current) {
+        setModerationOpen(false);
+        return;
+      }
+      if (legalModalOpenRef.current) {
+        setLegalModalOpen(false);
+        return;
+      }
+
+      // 2. If in 1-to-1 chat, return smoothly to active background group (or Hub)
+      const current = activeViewRef.current;
+      if (current.kind === 'direct') {
+        if (joinedRoomIdRef.current) {
+          const backToGroup: ActiveView = { kind: 'room', roomId: joinedRoomIdRef.current };
+          activeViewRef.current = backToGroup;
+          setActiveView(backToGroup);
+        } else {
+          activeViewRef.current = { kind: 'hub' };
+          setActiveView({ kind: 'hub' });
+        }
+        return;
+      }
+
+      // 3. If viewing a group room, prompt confirmation before leaving
+      if (current.kind === 'room' && joinedRoomIdRef.current) {
+        requestLeaveRoomPrompt({ kind: 'hub' });
+        return;
+      }
+
+      // 4. Already on Nook Home — stay stably inside the app
+      showToast("You're on Nook Home. Close the tab when you want to exit.");
     };
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (
+        joinedRoomIdRef.current ||
+        activeDirectCallRef.current ||
+        activeFriendCallIdRef.current
+      ) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+
+    const onPageHide = () => {
+      const uid = firebaseUserRef.current?.uid;
+      const roomId = joinedRoomIdRef.current;
+      if (uid && roomId) {
+        void updateDoc(doc(db, 'rooms', roomId, 'members', uid), {
+          isOnline: false,
+          isTyping: false,
+          inVideoStage: false,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    };
+
     window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [postRoomSystemEvent]);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [firebaseUser?.uid, profile?.uid, requestLeaveRoomPrompt, showToast]);
 
   const navigateToView = useCallback(
     (next: ActiveView, notifyOverride?: boolean) => {
-      const prev = activeViewRef.current;
-      if (prev.kind === 'hub' && next.kind !== 'hub') {
-        window.history.pushState({ nookView: next.kind }, '');
+      if (next.kind === 'room') {
+        if (joinedRoomIdRef.current === next.roomId) {
+          // Return smoothly to already-joined group without re-posting join notice or resetting stage
+          activeViewRef.current = next;
+          setActiveView(next);
+          return;
+        }
+        if (joinedRoomIdRef.current && joinedRoomIdRef.current !== next.roomId) {
+          // Confirm leaving current group before switching to another group
+          requestLeaveRoomPrompt({
+            kind: 'room',
+            roomId: next.roomId,
+            notifyOverride,
+          });
+          return;
+        }
+        enterRoomImmediate(next.roomId, notifyOverride);
+        return;
       }
-      if (prev.kind === 'room' && (next.kind !== 'room' || next.roomId !== prev.roomId)) {
-        void postRoomSystemEvent(prev.roomId, 'leave');
+
+      if (next.kind === 'direct') {
+        // Keep active group room running smoothly in the background!
+        activeViewRef.current = next;
+        setActiveView(next);
+        return;
       }
-      if (next.kind === 'room' && (prev.kind !== 'room' || prev.roomId !== next.roomId)) {
-        void postRoomSystemEvent(next.roomId, 'join', notifyOverride);
+
+      // Navigating to Hub: prompt confirmation if currently viewing an active group room
+      if (activeViewRef.current.kind === 'room' && joinedRoomIdRef.current) {
+        requestLeaveRoomPrompt({ kind: 'hub' });
+        return;
       }
-      activeViewRef.current = next;
-      setActiveView(next);
-      setInVideoStage(false);
+
+      activeViewRef.current = { kind: 'hub' };
+      setActiveView({ kind: 'hub' });
     },
-    [postRoomSystemEvent]
+    [enterRoomImmediate, requestLeaveRoomPrompt]
   );
 
   const handleToggleRoomJoinLeaveAlerts = useCallback(
@@ -475,7 +873,18 @@ export default function App() {
         setDirectChatsLoaded(false);
         setFriendRequestsLoaded(false);
         setNeedsMandatoryCompliance(false);
+        joinedRoomIdRef.current = null;
+        setJoinedRoomId(null);
+        setLeaveRoomPrompt(null);
+        setInVideoStage(false);
+        activeViewRef.current = { kind: 'hub' };
         setActiveView({ kind: 'hub' });
+        setAuthReady(true);
+        return;
+      }
+
+      // Guest join flow handles username uniqueness check & profile creation directly in handleProceedJoinConfirm
+      if (awaitingGuestConfirmRef.current && user.isAnonymous) {
         setAuthReady(true);
         return;
       }
@@ -485,13 +894,18 @@ export default function App() {
         const profRef = doc(db, 'publicProfiles', user.uid);
         const profSnap = await getDoc(profRef);
 
-        // Registered user signing in via Welcome Screen (or brand-new Google user):
-        // Show confirmation popup with their User Name, Profile Pic, and One-Liner Status before entering.
-        if (isReg && (awaitingGoogleConfirmRef.current || !profSnap.exists())) {
+        // Registered user signing in via Welcome Screen, brand-new Google user, or legacy registered user without Nook ID:
+        // Show confirmation popup with User Name, Unique Nook ID, Profile Pic & One-Liner Status before entering.
+        const existingForCheck = profSnap.exists() ? (profSnap.data() as PublicProfile) : null;
+        const missingNookId = Boolean(isReg && existingForCheck && !existingForCheck.nookId);
+        if (isReg && (awaitingGoogleConfirmRef.current || !existingForCheck || missingNookId)) {
           awaitingGoogleConfirmRef.current = false;
-          const existing = profSnap.exists() ? (profSnap.data() as PublicProfile) : null;
+          const existing = existingForCheck;
           const typedWelcomeName = sanitizeGuestName(welcomeGuestNameRef.current);
           const initialName = existing ? existing.guestName : typedWelcomeName;
+          const initialNookId = existing?.nookId
+            ? sanitizeNookId(existing.nookId)
+            : suggestNookId(initialName || user.displayName || '', user.email);
           const initialPhotoDataUrl = existing
             ? existing.photoDataUrl || ''
             : welcomePhotoRef.current || '';
@@ -507,10 +921,11 @@ export default function App() {
             isNewProfile: !existing,
             existingProfile: existing,
             initialName,
+            initialNookId,
             initialPhotoDataUrl,
             initialStatusText,
             themeIndex: resolvedTheme,
-            startInEditMode: initialName.length < 2,
+            startInEditMode: initialName.length < 2 || !existing?.nookId,
           });
           setAuthReady(true);
           return;
@@ -525,6 +940,7 @@ export default function App() {
             setAuthReady(true);
             return;
           }
+          await claimUniqueUsername(user.uid, initialName);
           const newProfile: PublicProfile = {
             uid: user.uid,
             guestName: initialName,
@@ -545,6 +961,11 @@ export default function App() {
           loadedProfile = newProfile;
         } else {
           const existing = profSnap.data() as PublicProfile;
+          // Ensure returning user's username/email claims are registered in the uniqueness registries
+          void claimUniqueUsername(user.uid, existing.guestName).catch(() => {});
+          if (isReg && user.email) {
+            void claimUniqueEmail(user.uid, user.email).catch(() => {});
+          }
           const updates: Record<string, unknown> = {
             isOnline: true,
             lastSeenAt: serverTimestamp(),
@@ -742,33 +1163,38 @@ export default function App() {
     };
   }, [firebaseUser, rooms]);
 
-  // 4. Entered Room Presence, Read Cursor, Seen Receipts & Mutes (ONLY when user enters a room!)
-  const enteredRoomId = activeView.kind === 'room' ? activeView.roomId : null;
+  // 4. Joined Room Presence & Mutes (stays active in background even while replying in 1-to-1 chats!)
+  const viewedRoomId = activeView.kind === 'room' ? activeView.roomId : null;
 
-  // Return to Hub if currently viewed custom room is deleted or expired
+  // Clean up if joined custom room is deleted or expired
   useEffect(() => {
-    if (!roomsLoaded || activeView.kind !== 'room') return;
-    if (!rooms.some((r) => r.id === activeView.roomId)) {
-      setActiveView({ kind: 'hub' });
+    if (!roomsLoaded || !joinedRoomId) return;
+    if (!rooms.some((r) => r.id === joinedRoomId)) {
+      joinedRoomIdRef.current = null;
+      setJoinedRoomId(null);
       setInVideoStage(false);
+      if (activeViewRef.current.kind === 'room' && activeViewRef.current.roomId === joinedRoomId) {
+        activeViewRef.current = { kind: 'hub' };
+        setActiveView({ kind: 'hub' });
+      }
     }
-  }, [roomsLoaded, rooms, activeView]);
+  }, [roomsLoaded, rooms, joinedRoomId]);
 
   useEffect(() => {
-    if (!firebaseUser || !profile || !enteredRoomId) {
+    if (!firebaseUser || !profile || !joinedRoomId) {
       setActiveRoomMutes([]);
       return;
     }
 
     const uid = firebaseUser.uid;
-    const memberRef = doc(db, 'rooms', enteredRoomId, 'members', uid);
+    const memberRef = doc(db, 'rooms', joinedRoomId, 'members', uid);
 
-    // Mark room online presence ONLY upon entering
+    // Mark room online presence while joined (persists while toggled to 1-to-1 chats!)
     void setDoc(
       memberRef,
       {
         uid,
-        roomId: enteredRoomId,
+        roomId: joinedRoomId,
         guestName: profile.guestName,
         themeIndex: profile.themeIndex,
         photoDataUrl: profile.photoDataUrl || '',
@@ -782,10 +1208,10 @@ export default function App() {
       { merge: true }
     );
 
-    // Persist local + server read cursor
+    // Persist local + server read cursor upon joining
     const now = Date.now();
     setReadCursors((prev) => {
-      const next = { ...prev, [enteredRoomId]: now };
+      const next = { ...prev, [joinedRoomId]: now };
       void setDoc(doc(db, 'users', uid, 'private', 'readCursors'), {
         uid,
         cursors: next,
@@ -795,18 +1221,18 @@ export default function App() {
     });
 
     // Listen to room mutes (admin sees all; room host filters by roomHostUid; regular guest queries their own mute)
-    const enteredRoom = rooms.find((r) => r.id === enteredRoomId);
+    const joinedRoomObj = roomsRef.current.find((r) => r.id === joinedRoomId);
     const muteQ = isGlobalAdmin
-      ? query(collection(db, 'rooms', enteredRoomId, 'mutes'), where('roomId', '==', enteredRoomId))
-      : enteredRoom?.hostUid === uid
+      ? query(collection(db, 'rooms', joinedRoomId, 'mutes'), where('roomId', '==', joinedRoomId))
+      : joinedRoomObj?.hostUid === uid
       ? query(
-          collection(db, 'rooms', enteredRoomId, 'mutes'),
-          where('roomId', '==', enteredRoomId),
+          collection(db, 'rooms', joinedRoomId, 'mutes'),
+          where('roomId', '==', joinedRoomId),
           where('roomHostUid', '==', uid)
         )
       : query(
-          collection(db, 'rooms', enteredRoomId, 'mutes'),
-          where('roomId', '==', enteredRoomId),
+          collection(db, 'rooms', joinedRoomId, 'mutes'),
+          where('roomId', '==', joinedRoomId),
           where('uid', '==', uid)
         );
 
@@ -826,19 +1252,19 @@ export default function App() {
       }).catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enteredRoomId, firebaseUser?.uid]);
+  }, [joinedRoomId, firebaseUser?.uid]);
 
-  // Mark messages seen & update readCursor while active inside a room
+  // Mark messages seen & update readCursor ONLY while actively viewing the room (so background room accumulates unread badge!)
   useEffect(() => {
-    if (!firebaseUser || !profile || !enteredRoomId) return;
-    const msgs = roomMessagesMap[enteredRoomId] || [];
+    if (!firebaseUser || !profile || !viewedRoomId) return;
+    const msgs = roomMessagesMap[viewedRoomId] || [];
     if (msgs.length === 0) return;
 
     const uid = firebaseUser.uid;
     const now = Date.now();
     setReadCursors((prev) => {
-      if ((prev[enteredRoomId] || 0) >= now - 1000) return prev;
-      const next = { ...prev, [enteredRoomId]: now };
+      if ((prev[viewedRoomId] || 0) >= now - 1000) return prev;
+      const next = { ...prev, [viewedRoomId]: now };
       void setDoc(doc(db, 'users', uid, 'private', 'readCursors'), {
         uid,
         cursors: next,
@@ -859,12 +1285,12 @@ export default function App() {
       .slice(-5);
 
     unseen.forEach((m) => {
-      void updateDoc(doc(db, 'rooms', enteredRoomId, 'messages', m.id), {
+      void updateDoc(doc(db, 'rooms', viewedRoomId, 'messages', m.id), {
         [`seenBy.${uid}`]: profile.guestName,
         updatedAt: serverTimestamp(),
       }).catch(() => {});
     });
-  }, [enteredRoomId, roomMessagesMap, firebaseUser, profile, blockedUids]);
+  }, [viewedRoomId, roomMessagesMap, firebaseUser, profile, blockedUids]);
 
   // 5. Active Direct Chat Messages & Calls Listener (Real-time WhatsApp-smooth sync)
   const enteredDirectChatId = activeView.kind === 'direct' ? activeView.chatId : null;
@@ -876,8 +1302,10 @@ export default function App() {
       return;
     }
 
-    // Persist local + server read cursor when entering 1-to-1 chat
-    const enteredNow = Date.now();
+    // Persist local + server read cursor when entering 1-to-1 chat (guarding server timestamp skew)
+    const chatLastMs =
+      directChatsRef.current.find((c) => c.id === enteredDirectChatId)?.lastMessageAt?.toMillis?.() || 0;
+    const enteredNow = Math.max(Date.now() + 1500, chatLastMs + 1000);
     setReadCursors((prev) => {
       const next = { ...prev, [enteredDirectChatId]: enteredNow };
       void setDoc(doc(db, 'users', uid, 'private', 'readCursors'), {
@@ -954,10 +1382,13 @@ export default function App() {
     if (directMessages.length === 0) return;
 
     const uid = firebaseUser.uid;
-    const now = Date.now();
+    const chatLastMs =
+      directChatsRef.current.find((c) => c.id === enteredDirectChatId)?.lastMessageAt?.toMillis?.() || 0;
+    const latestMsgMs = directMessages[directMessages.length - 1]?.createdAt?.toMillis?.() || 0;
+    const targetCursor = Math.max(Date.now() + 1500, chatLastMs + 1000, latestMsgMs + 1000);
     setReadCursors((prev) => {
-      if ((prev[enteredDirectChatId] || 0) >= now - 1000) return prev;
-      const next = { ...prev, [enteredDirectChatId]: now };
+      if ((prev[enteredDirectChatId] || 0) >= targetCursor - 500) return prev;
+      const next = { ...prev, [enteredDirectChatId]: targetCursor };
       void setDoc(doc(db, 'users', uid, 'private', 'readCursors'), {
         uid,
         cursors: next,
@@ -1007,7 +1438,7 @@ export default function App() {
     const uid = firebaseUser?.uid;
     const now = Date.now();
     rooms.forEach((r) => {
-      if (enteredRoomId === r.id) {
+      if (viewedRoomId === r.id) {
         result[r.id] = 0;
         return;
       }
@@ -1023,7 +1454,7 @@ export default function App() {
       ).length;
     });
     return result;
-  }, [rooms, roomMessagesMap, readCursors, enteredRoomId, firebaseUser?.uid, blockedUids]);
+  }, [rooms, roomMessagesMap, readCursors, viewedRoomId, firebaseUser?.uid, blockedUids]);
 
   const totalUnread = useMemo(
     () => Object.values(unreadByRoom).reduce((acc, n) => acc + n, 0),
@@ -1092,9 +1523,10 @@ export default function App() {
 
   const handleCancelJoinConfirm = async () => {
     const current = joinConfirm;
+    awaitingGuestConfirmRef.current = false;
     setJoinConfirm(null);
     setJoinConfirmError(null);
-    if (current?.mode === 'registered') {
+    if (current?.mode === 'registered' || auth.currentUser?.isAnonymous) {
       await signOut(auth).catch(() => {});
     }
   };
@@ -1116,14 +1548,42 @@ export default function App() {
         welcomeGuestNameRef.current = safeName;
         welcomePhotoRef.current = payload.photoDataUrl;
         justConsentedOnWelcomeRef.current = true;
+        awaitingGuestConfirmRef.current = true;
         setAuthLoading('guest');
         try {
-          await signInAnonymously(auth);
+          let guestUser = auth.currentUser;
+          if (!guestUser || !guestUser.isAnonymous) {
+            const cred = await signInAnonymously(auth);
+            guestUser = cred.user;
+          }
+          // Enforce unique non-repeatable username across all accounts
+          await claimUniqueUsername(guestUser.uid, safeName);
+
+          const newProfile: PublicProfile = {
+            uid: guestUser.uid,
+            guestName: safeName,
+            themeIndex: joinConfirm.themeIndex,
+            photoDataUrl: payload.photoDataUrl || '',
+            statusText: '',
+            friendCount: 0,
+            isRegistered: false,
+            isPublic: true,
+            isOnline: true,
+          };
+          await setDoc(doc(db, 'publicProfiles', guestUser.uid), {
+            ...newProfile,
+            lastSeenAt: serverTimestamp(),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          awaitingGuestConfirmRef.current = false;
           setJoinConfirm(null);
+          await completeSessionBootstrap(guestUser, newProfile);
         } catch (err) {
           justConsentedOnWelcomeRef.current = false;
           const msg = err instanceof Error ? err.message : String(err);
           if (msg.includes('operation-not-allowed') || msg.includes('admin-restricted-operation')) {
+            awaitingGuestConfirmRef.current = false;
             setJoinConfirmError(
               'Anonymous guest sign-in is not yet enabled in Firebase Console (Authentication → Sign-in method → Anonymous → Enable). You can enable it there or click "Join with Google".'
             );
@@ -1136,8 +1596,26 @@ export default function App() {
         return;
       }
 
-      // Registered Google user confirmation: create or update profile with confirmed Name, Photo & One-Liner Status
+      // Registered Google user confirmation: enforce unique username, unique Nook ID, and unique email
       const { user, isNewProfile, existingProfile, themeIndex: confirmTheme } = joinConfirm;
+      const cleanNookId = sanitizeNookId(payload.nookId);
+      if (!isValidNookId(cleanNookId)) {
+        setJoinConfirmError(
+          'Please choose a unique Nook ID (3–20 lowercase letters, numbers, or underscores).'
+        );
+        return;
+      }
+
+      await claimUniqueUsername(user.uid, safeName);
+      if (user.email) {
+        await claimUniqueEmail(user.uid, user.email);
+      }
+      const verifiedNookId = await claimUniqueNookId(
+        user.uid,
+        cleanNookId,
+        existingProfile?.nookId
+      );
+
       const profRef = doc(db, 'publicProfiles', user.uid);
       const cleanStatus = payload.statusText.trim().slice(0, 80);
 
@@ -1146,6 +1624,7 @@ export default function App() {
         const newProfile: PublicProfile = {
           uid: user.uid,
           guestName: safeName,
+          nookId: verifiedNookId,
           themeIndex: confirmTheme,
           photoDataUrl: payload.photoDataUrl || '',
           statusText: cleanStatus,
@@ -1164,6 +1643,7 @@ export default function App() {
       } else {
         await updateDoc(profRef, {
           guestName: safeName,
+          nookId: verifiedNookId,
           photoDataUrl: payload.photoDataUrl || '',
           statusText: cleanStatus,
           themeIndex: confirmTheme,
@@ -1175,6 +1655,7 @@ export default function App() {
         loadedProfile = {
           ...existingProfile,
           guestName: safeName,
+          nookId: verifiedNookId,
           photoDataUrl: payload.photoDataUrl || '',
           statusText: cleanStatus,
           themeIndex: confirmTheme,
@@ -1187,7 +1668,9 @@ export default function App() {
       setJoinConfirm(null);
       await completeSessionBootstrap(user, loadedProfile);
     } catch (err) {
-      setJoinConfirmError(err instanceof Error ? err.message : 'Could not complete sign-in. Please try again.');
+      setJoinConfirmError(
+        err instanceof Error ? err.message : 'Could not complete sign-in. Please try again.'
+      );
     } finally {
       setJoinConfirmSubmitting(false);
     }
@@ -1204,11 +1687,20 @@ export default function App() {
       const cred = await linkWithPopup(firebaseUser, googleProvider);
       // Force-refresh ID token so Firestore rules immediately see email_verified & Google sign-in provider
       await cred.user.getIdToken(true);
+      const nextEmail = accountEmail || cred.user.email || '';
+      if (nextEmail) {
+        await claimUniqueEmail(cred.user.uid, nextEmail);
+      }
+      const assignedNookId = await claimAutoNookId(
+        cred.user.uid,
+        profile.guestName,
+        cred.user.email
+      );
       await updateDoc(doc(db, 'publicProfiles', cred.user.uid), {
         isRegistered: true,
+        nookId: assignedNookId,
         updatedAt: serverTimestamp(),
       });
-      const nextEmail = accountEmail || cred.user.email || '';
       if (nextEmail) {
         await updateDoc(doc(db, 'users', cred.user.uid, 'private', 'account'), {
           email: nextEmail,
@@ -1216,8 +1708,10 @@ export default function App() {
         }).catch(() => {});
         setAccountEmail(nextEmail);
       }
-      setProfile((prev) => (prev ? { ...prev, isRegistered: true } : prev));
-      showToast('Account registered with Google! One-time registration complete.');
+      setProfile((prev) =>
+        prev ? { ...prev, isRegistered: true, nookId: assignedNookId } : prev
+      );
+      showToast(`Registered! Your Nook ID is @${assignedNookId} (editable in Profile).`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('credential-already-in-use')) {
@@ -1269,7 +1763,10 @@ export default function App() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      navigateToView({ kind: 'room', roomId }, data.notifyJoinLeave);
+      if (joinedRoomIdRef.current) {
+        void postRoomSystemEvent(joinedRoomIdRef.current, 'leave');
+      }
+      enterRoomImmediate(roomId, data.notifyJoinLeave);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `rooms/${roomId}`);
     }
@@ -1285,9 +1782,14 @@ export default function App() {
     }
     try {
       await deleteDoc(doc(db, 'rooms', target.id));
-      if (activeView.kind === 'room' && activeView.roomId === target.id) {
-        setActiveView({ kind: 'hub' });
+      if (joinedRoomIdRef.current === target.id) {
+        joinedRoomIdRef.current = null;
+        setJoinedRoomId(null);
         setInVideoStage(false);
+      }
+      if (activeViewRef.current.kind === 'room' && activeViewRef.current.roomId === target.id) {
+        activeViewRef.current = { kind: 'hub' };
+        setActiveView({ kind: 'hub' });
       }
       setDeleteRoomTarget(null);
       showToast(`Deleted "${target.name}".`);
@@ -1912,9 +2414,19 @@ export default function App() {
         }
       }
 
+      if (joinedRoomIdRef.current) {
+        await postRoomSystemEvent(joinedRoomIdRef.current, 'leave');
+      }
+      if (profile?.nookId) {
+        await deleteDoc(doc(db, 'nookIds', sanitizeNookId(profile.nookId))).catch(() => {});
+      }
       setWelcomeGuestName('');
       setWelcomePhoto('');
       setProfileModalState({ open: false, tab: 'profile' });
+      joinedRoomIdRef.current = null;
+      setJoinedRoomId(null);
+      setInVideoStage(false);
+      activeViewRef.current = { kind: 'hub' };
       setActiveView({ kind: 'hub' });
       showToast('Your account and personal data have been permanently deleted.');
     } catch (err) {
@@ -2360,6 +2872,9 @@ export default function App() {
             joinConfirm?.mode === 'registered' ? joinConfirm.isNewProfile : false
           }
           initialName={joinConfirm?.initialName || ''}
+          initialNookId={
+            joinConfirm?.mode === 'registered' ? joinConfirm.initialNookId : ''
+          }
           initialPhotoDataUrl={joinConfirm?.initialPhotoDataUrl || ''}
           initialStatusText={
             joinConfirm?.mode === 'registered' ? joinConfirm.initialStatusText : ''
@@ -2375,6 +2890,9 @@ export default function App() {
     );
   }
 
+  const joinedRoom = joinedRoomId
+    ? rooms.find((r) => r.id === joinedRoomId) || null
+    : null;
   const activeRoom =
     activeView.kind === 'room' ? rooms.find((r) => r.id === activeView.roomId) || null : null;
   const activeDirectChat =
@@ -2382,8 +2900,18 @@ export default function App() {
       ? directChats.find((c) => c.id === activeView.chatId) || null
       : null;
 
+  const backgroundRoomInfo =
+    joinedRoom && activeView.kind !== 'room'
+      ? {
+          id: joinedRoom.id,
+          name: joinedRoom.name,
+          unreadCount: unreadByRoom[joinedRoom.id] || 0,
+          inVideoStage,
+        }
+      : null;
+
   const activeMuteForRoom =
-    activeRoom && activeRoomMutes.find((m) => m.uid === firebaseUser.uid) || null;
+    (joinedRoom && activeRoomMutes.find((m) => m.uid === firebaseUser.uid)) || null;
 
   const activeDirectOtherUid = activeDirectChat
     ? activeDirectChat.requesterUid === firebaseUser.uid
@@ -2425,6 +2953,7 @@ export default function App() {
         return {
           ...selectedPerson,
           guestName: live?.guestName || selectedPerson.guestName,
+          nookId: live?.isRegistered ? live?.nookId || '' : '',
           themeIndex: live?.themeIndex ?? selectedPerson.themeIndex,
           photoDataUrl: live?.photoDataUrl ?? selectedPerson.photoDataUrl,
           isRegistered: live?.isRegistered ?? selectedPerson.isRegistered,
@@ -2443,6 +2972,8 @@ export default function App() {
         openReportCount={openReportCount}
         showModerationButton={isGlobalAdmin || isAnyRoomHost}
         isDark={isDark}
+        backgroundRoom={backgroundRoomInfo}
+        onReturnToBackgroundRoom={returnToBackgroundRoom}
         onGoHome={() => {
           setRoomsDrawerOpen(false);
           navigateToView({ kind: 'hub' });
@@ -2496,7 +3027,7 @@ export default function App() {
                 customRooms={customRooms}
                 currentUid={firebaseUser.uid}
                 isAdmin={isGlobalAdmin}
-                activeRoomId={activeRoom?.id || null}
+                activeRoomId={joinedRoom?.id || null}
                 unreadByRoom={unreadByRoom}
                 typingByRoom={typingByRoom}
                 onlineCountByRoom={onlineCountByRoom}
@@ -2508,86 +3039,95 @@ export default function App() {
           </aside>
         ) : null}
 
-        {/* Main Right Pane: Hub Landing OR Room OR 1-to-1 Chat */}
+        {/* Main Right Pane: Persistent Background Room + Active 1-to-1 Chat OR Hub Landing */}
         <main className="flex-1 flex flex-col min-w-0 min-h-0">
-          {activeView.kind === 'room' && activeRoom ? (
-            <RoomChatView
-              room={activeRoom}
-              allRooms={[...featuredRooms, ...customRooms]}
-              profile={profile}
-              isGlobalAdmin={isGlobalAdmin}
-              messages={roomMessagesMap[activeRoom.id] || []}
-              members={roomMembersMap[activeRoom.id] || []}
-              activeMute={activeMuteForRoom}
-              blockedUids={blockedUids}
-              totalUnread={totalUnread}
-              inVideoStage={inVideoStage}
-              sidebarCollapsed={sidebarCollapsed}
-              showJoinLeaveAlerts={
-                activeRoom.notifyJoinLeave === false ? false : showJoinLeaveAlerts
+          {/* Keep joined RoomChatView mounted so live calls, messages, and drafts stay uninterrupted in background */}
+          {joinedRoom ? (
+            <div
+              className={
+                activeView.kind === 'room' && activeView.roomId === joinedRoom.id
+                  ? 'flex-1 flex flex-col min-h-0 min-w-0'
+                  : 'hidden'
               }
-              onToggleJoinLeaveAlerts={() => void handleToggleRoomJoinLeaveAlerts(activeRoom)}
-              onLeaveRoom={() => {
-                navigateToView({ kind: 'hub' });
-                showToast(`Left "${activeRoom.name}".`);
-              }}
-              onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
-              onToggleVideoStage={(next) => {
-                setInVideoStage(next);
-                if (next && window.innerWidth < 1360) {
-                  setSidebarCollapsed(true);
+            >
+              <RoomChatView
+                key={joinedRoom.id}
+                room={joinedRoom}
+                allRooms={[...featuredRooms, ...customRooms]}
+                profile={profile}
+                isGlobalAdmin={isGlobalAdmin}
+                messages={roomMessagesMap[joinedRoom.id] || []}
+                members={roomMembersMap[joinedRoom.id] || []}
+                activeMute={activeMuteForRoom}
+                blockedUids={blockedUids}
+                totalUnread={totalUnread}
+                inVideoStage={inVideoStage}
+                sidebarCollapsed={sidebarCollapsed}
+                showJoinLeaveAlerts={
+                  joinedRoom.notifyJoinLeave === false ? false : showJoinLeaveAlerts
                 }
-                void updateDoc(doc(db, 'rooms', activeRoom.id, 'members', firebaseUser.uid), {
-                  inVideoStage: next,
-                  updatedAt: serverTimestamp(),
-                });
-              }}
-              onBackToHub={() => navigateToView({ kind: 'hub' })}
-              onOpenRoomsDrawer={() => setRoomsDrawerOpen(true)}
-              onSwitchRoom={(r) => navigateToView({ kind: 'room', roomId: r.id })}
-              onOpenCreateRoom={() => setCreateRoomOpen(true)}
-              onDeleteRoom={(r) => setDeleteRoomTarget(r)}
-              onOpenBlockedTab={() => setProfileModalState({ open: true, tab: 'blocked' })}
-              customStickers={customStickers}
-              onSendMessage={(payload) => sendChatMessage('room', activeRoom.id, payload)}
-              onTypingChange={(typing) => {
-                void updateDoc(doc(db, 'rooms', activeRoom.id, 'members', firebaseUser.uid), {
-                  isTyping: typing,
-                  updatedAt: serverTimestamp(),
-                }).catch(() => {});
-              }}
-              onToggleReaction={(msg, emoji) =>
-                handleToggleReaction('room', activeRoom.id, msg, emoji)
-              }
-              onDeleteMessage={(msg) => handleDeleteMessage('room', activeRoom.id, msg)}
-              onSelectPerson={(p) => setSelectedPerson(p)}
-              onRequestDirectChat={handleRequestDirectChat}
-              onFriendAction={handleFriendAction}
-              onUpgradeGoogle={() => setProfileModalState({ open: true, tab: 'profile' })}
-              onReportMessage={(msg) => setReportTarget(msg)}
-              onBlockUser={(p) =>
-                setBlockConfirmTarget({
-                  uid: p.uid,
-                  guestName: p.guestName,
-                  isBlocked: blockedUids.has(p.uid),
-                })
-              }
-              onMuteUser={(p) => setMuteTarget(p)}
-              onCreateCustomSticker={async (data) => {
-                const stkId = `stk_${Date.now()}`;
-                await setDoc(doc(db, 'users', firebaseUser.uid, 'stickers', stkId), {
-                  id: stkId,
-                  uid: firebaseUser.uid,
-                  ...data,
-                  expiresAt: makeExpires24h(),
-                  createdAt: serverTimestamp(),
-                });
-              }}
-              onDeleteCustomSticker={async (id) => {
-                await deleteDoc(doc(db, 'users', firebaseUser.uid, 'stickers', id));
-              }}
-            />
-          ) : activeView.kind === 'direct' && activeDirectChat ? (
+                onToggleJoinLeaveAlerts={() => void handleToggleRoomJoinLeaveAlerts(joinedRoom)}
+                onLeaveRoom={() => requestLeaveRoomPrompt({ kind: 'hub' })}
+                onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
+                onToggleVideoStage={(next) => {
+                  setInVideoStage(next);
+                  if (next && window.innerWidth < 1360) {
+                    setSidebarCollapsed(true);
+                  }
+                  void updateDoc(doc(db, 'rooms', joinedRoom.id, 'members', firebaseUser.uid), {
+                    inVideoStage: next,
+                    updatedAt: serverTimestamp(),
+                  });
+                }}
+                onBackToHub={() => requestLeaveRoomPrompt({ kind: 'hub' })}
+                onOpenRoomsDrawer={() => setRoomsDrawerOpen(true)}
+                onSwitchRoom={(r) => navigateToView({ kind: 'room', roomId: r.id })}
+                onOpenCreateRoom={() => setCreateRoomOpen(true)}
+                onDeleteRoom={(r) => setDeleteRoomTarget(r)}
+                onOpenBlockedTab={() => setProfileModalState({ open: true, tab: 'blocked' })}
+                customStickers={customStickers}
+                onSendMessage={(payload) => sendChatMessage('room', joinedRoom.id, payload)}
+                onTypingChange={(typing) => {
+                  void updateDoc(doc(db, 'rooms', joinedRoom.id, 'members', firebaseUser.uid), {
+                    isTyping: typing,
+                    updatedAt: serverTimestamp(),
+                  }).catch(() => {});
+                }}
+                onToggleReaction={(msg, emoji) =>
+                  handleToggleReaction('room', joinedRoom.id, msg, emoji)
+                }
+                onDeleteMessage={(msg) => handleDeleteMessage('room', joinedRoom.id, msg)}
+                onSelectPerson={(p) => setSelectedPerson(p)}
+                onRequestDirectChat={handleRequestDirectChat}
+                onFriendAction={handleFriendAction}
+                onUpgradeGoogle={() => setProfileModalState({ open: true, tab: 'profile' })}
+                onReportMessage={(msg) => setReportTarget(msg)}
+                onBlockUser={(p) =>
+                  setBlockConfirmTarget({
+                    uid: p.uid,
+                    guestName: p.guestName,
+                    isBlocked: blockedUids.has(p.uid),
+                  })
+                }
+                onMuteUser={(p) => setMuteTarget(p)}
+                onCreateCustomSticker={async (data) => {
+                  const stkId = `stk_${Date.now()}`;
+                  await setDoc(doc(db, 'users', firebaseUser.uid, 'stickers', stkId), {
+                    id: stkId,
+                    uid: firebaseUser.uid,
+                    ...data,
+                    expiresAt: makeExpires24h(),
+                    createdAt: serverTimestamp(),
+                  });
+                }}
+                onDeleteCustomSticker={async (id) => {
+                  await deleteDoc(doc(db, 'users', firebaseUser.uid, 'stickers', id));
+                }}
+              />
+            </div>
+          ) : null}
+
+          {activeView.kind === 'direct' && activeDirectChat ? (
             <DirectChatView
               chat={activeDirectChat}
               profile={profile}
@@ -2629,6 +3169,9 @@ export default function App() {
               sidebarCollapsed={sidebarCollapsed}
               onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
               onBackToRooms={() => navigateToView({ kind: 'hub' })}
+              backgroundRoom={backgroundRoomInfo}
+              onReturnToBackgroundRoom={returnToBackgroundRoom}
+              onLeaveBackgroundRoom={() => requestLeaveRoomPrompt({ kind: 'hub' })}
               onSelectPerson={(p) => setSelectedPerson(p)}
               onBlockUser={(p) =>
                 setBlockConfirmTarget({
@@ -2687,7 +3230,7 @@ export default function App() {
                 await deleteDoc(doc(db, 'users', firebaseUser.uid, 'stickers', id));
               }}
             />
-          ) : (
+          ) : activeView.kind !== 'room' || !joinedRoom ? (
             <RoomsLandingPane
               profile={profile}
               featuredRooms={featuredRooms}
@@ -2716,7 +3259,7 @@ export default function App() {
               onOpenCreateRoom={() => setCreateRoomOpen(true)}
               onDeleteRoom={(room) => setDeleteRoomTarget(room)}
             />
-          )}
+          ) : null}
         </main>
       </div>
 
@@ -2772,7 +3315,7 @@ export default function App() {
                 customRooms={customRooms}
                 currentUid={firebaseUser.uid}
                 isAdmin={isGlobalAdmin}
-                activeRoomId={activeRoom?.id || null}
+                activeRoomId={joinedRoom?.id || null}
                 unreadByRoom={unreadByRoom}
                 typingByRoom={typingByRoom}
                 onlineCountByRoom={onlineCountByRoom}
@@ -2843,6 +3386,7 @@ export default function App() {
         unreadDirectIds={unreadDirectIds}
         profilesByUid={profilesByUid}
         blockedUids={blockedUids}
+        backgroundRoomName={joinedRoom?.name || null}
         onClose={() => setInboxOpen(false)}
         onUpgradeGoogle={() => setProfileModalState({ open: true, tab: 'friends' })}
         onAcceptRequest={handleAcceptDirectChatRequest}
@@ -2880,9 +3424,31 @@ export default function App() {
         }}
         onPreviewTheme={(idx) => setPreviewThemeIndex(idx)}
         onSaveProfile={async (updates) => {
+          // Enforce non-repeatable username across all accounts
+          if (
+            sanitizeGuestName(updates.guestName).toLowerCase() !==
+            sanitizeGuestName(profile.guestName).toLowerCase()
+          ) {
+            await claimUniqueUsername(firebaseUser.uid, updates.guestName);
+          }
+
+          // Enforce unique Nook ID & non-repeatable email for registered users
+          let nextNookId = profile.nookId || '';
+          if (profile.isRegistered) {
+            nextNookId = await claimUniqueNookId(
+              firebaseUser.uid,
+              updates.nookId,
+              profile.nookId
+            );
+            if (updates.email) {
+              await claimUniqueEmail(firebaseUser.uid, updates.email);
+            }
+          }
+
           const safeStatus = profile.isRegistered ? updates.statusText.trim().slice(0, 80) : '';
           await updateDoc(doc(db, 'publicProfiles', firebaseUser.uid), {
             guestName: updates.guestName,
+            ...(profile.isRegistered ? { nookId: nextNookId } : {}),
             themeIndex: updates.themeIndex,
             photoDataUrl: updates.photoDataUrl,
             statusText: safeStatus,
@@ -2914,14 +3480,15 @@ export default function App() {
               ? {
                   ...prev,
                   guestName: updates.guestName,
+                  ...(profile.isRegistered ? { nookId: nextNookId } : {}),
                   themeIndex: updates.themeIndex,
                   photoDataUrl: updates.photoDataUrl,
                   statusText: safeStatus,
                 }
               : prev
           );
-          if (activeRoom) {
-            await updateDoc(doc(db, 'rooms', activeRoom.id, 'members', firebaseUser.uid), {
+          if (joinedRoom) {
+            await updateDoc(doc(db, 'rooms', joinedRoom.id, 'members', firebaseUser.uid), {
               guestName: updates.guestName,
               themeIndex: updates.themeIndex,
               photoDataUrl: updates.photoDataUrl,
@@ -2972,9 +3539,12 @@ export default function App() {
         onOpenLegal={() => setLegalModalOpen(true)}
         onDeleteAccount={handleDeleteAccount}
         onSignOut={async () => {
-          if (activeViewRef.current.kind === 'room') {
-            await postRoomSystemEvent(activeViewRef.current.roomId, 'leave');
+          if (joinedRoomIdRef.current) {
+            await postRoomSystemEvent(joinedRoomIdRef.current, 'leave');
           }
+          joinedRoomIdRef.current = null;
+          setJoinedRoomId(null);
+          setInVideoStage(false);
           setWelcomeGuestName('');
           setWelcomePhoto('');
           await signOut(auth);
@@ -3068,10 +3638,45 @@ export default function App() {
         targetName={muteTarget?.guestName || ''}
         onClose={() => setMuteTarget(null)}
         onConfirmMute={async (minutes, reason) => {
-          if (activeRoom && muteTarget) {
-            await handleMuteGuestInRoom(activeRoom.id, muteTarget, minutes, reason);
+          const targetRoom = activeRoom || joinedRoom;
+          if (targetRoom && muteTarget) {
+            await handleMuteGuestInRoom(targetRoom.id, muteTarget, minutes, reason);
           }
         }}
+      />
+
+      {/* Leave / Switch Group Confirmation Dialog (triggered on Back button or room switch) */}
+      <ConfirmDialog
+        isOpen={leaveRoomPrompt !== null}
+        title={
+          leaveRoomPrompt?.nextAction.kind === 'room'
+            ? 'Switch group room?'
+            : `Leave "${leaveRoomPrompt?.roomName || 'this group'}"?`
+        }
+        message={
+          leaveRoomPrompt?.nextAction.kind === 'room'
+            ? `You are currently in "${leaveRoomPrompt.roomName}". Do you want to leave it and join the new group?`
+            : `Do you want to leave "${leaveRoomPrompt?.roomName || 'this group'}"? If you stay, this group stays active even while you open friend messages from the inbox.`
+        }
+        confirmLabel={
+          leaveRoomPrompt?.nextAction.kind === 'room' ? 'Leave & Switch' : 'Leave Group'
+        }
+        cancelLabel="Stay in Group"
+        destructive={true}
+        onConfirm={() => {
+          const prompt = leaveRoomPrompt;
+          setLeaveRoomPrompt(null);
+          if (!prompt) return;
+          if (prompt.nextAction.kind === 'room') {
+            const targetRoomId = prompt.nextAction.roomId;
+            const notifyOverride = prompt.nextAction.notifyOverride;
+            leaveCurrentRoom({ kind: 'room', roomId: targetRoomId }, false);
+            enterRoomImmediate(targetRoomId, notifyOverride);
+          } else {
+            leaveCurrentRoom({ kind: 'hub' }, true);
+          }
+        }}
+        onCancel={() => setLeaveRoomPrompt(null)}
       />
 
       {/* Block / Unblock Confirm Dialog */}

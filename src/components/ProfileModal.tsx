@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AtSign,
   Ban,
   Camera,
   Check,
@@ -17,7 +18,7 @@ import {
 import { BADGE_THEMES } from '../constants/themes';
 import { BlockedUser, FriendRequest, PublicProfile } from '../types/nook';
 import { compressImageFile } from '../utils/media';
-import { sanitizeGuestName } from '../utils/names';
+import { isValidNookId, sanitizeGuestName, sanitizeNookId } from '../utils/names';
 import { Avatar } from './Avatar';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { FriendSummary } from './DirectChatViews';
@@ -37,6 +38,7 @@ interface ProfileModalProps {
   onPreviewTheme: (themeIndex: number) => void;
   onSaveProfile: (updates: {
     guestName: string;
+    nookId: string;
     themeIndex: number;
     photoDataUrl: string;
     email: string;
@@ -95,6 +97,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 }) => {
   const [tab, setTab] = useState<'profile' | 'friends' | 'blocked'>(initialTab);
   const [guestName, setGuestName] = useState(profile.guestName);
+  const [nookId, setNookId] = useState(profile.nookId || '');
   const [statusText, setStatusText] = useState(profile.statusText || '');
   const [email, setEmail] = useState(accountEmail || googleEmail || '');
   const [themeIndex, setThemeIndex] = useState(profile.themeIndex);
@@ -115,6 +118,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     if (isOpen) {
       setTab(initialTab);
       setGuestName(profile.guestName);
+      setNookId(profile.nookId || '');
       setStatusText(profile.statusText || '');
       setEmail(accountEmail || googleEmail || '');
       setThemeIndex(profile.themeIndex);
@@ -148,7 +152,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     e.preventDefault();
     const cleaned = sanitizeGuestName(guestName);
     if (cleaned.length < 2 || cleaned.length > 24) {
-      setError('Guest Name must be 2–24 characters.');
+      setError('User Name must be 2–24 characters.');
+      return;
+    }
+    const cleanedNookId = profile.isRegistered ? sanitizeNookId(nookId) : '';
+    if (profile.isRegistered && !isValidNookId(cleanedNookId)) {
+      setError('Nook ID must be 3–20 lowercase letters, numbers, or underscores.');
       return;
     }
     const cleanedEmail = profile.isRegistered ? email.trim().slice(0, 120) : '';
@@ -164,6 +173,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     try {
       await onSaveProfile({
         guestName: cleaned,
+        nookId: cleanedNookId,
         themeIndex,
         photoDataUrl,
         email: cleanedEmail,
@@ -195,13 +205,18 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const blockedSet = new Set(blockedUsers.map((b) => b.blockedUid));
 
   const discoverableMembers = registeredDirectory.filter(
-    (u) =>
-      u.isRegistered &&
-      u.uid !== profile.uid &&
-      !existingFriendPartnerUids.has(u.uid) &&
-      !blockedSet.has(u.uid) &&
-      (!friendSearch.trim() ||
-        u.guestName.toLowerCase().includes(friendSearch.trim().toLowerCase()))
+    (u) => {
+      const q = friendSearch.trim().toLowerCase().replace(/^@+/, '');
+      return (
+        u.isRegistered &&
+        u.uid !== profile.uid &&
+        !existingFriendPartnerUids.has(u.uid) &&
+        !blockedSet.has(u.uid) &&
+        (!q ||
+          u.guestName.toLowerCase().includes(q) ||
+          (u.nookId && u.nookId.toLowerCase().includes(q)))
+      );
+    }
   );
 
   return (
@@ -346,9 +361,17 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       ) : null}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="font-display font-bold text-base truncate">
-                        {guestName || profile.guestName}
-                      </p>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-display font-bold text-base truncate">
+                          {guestName || profile.guestName}
+                        </p>
+                        {profile.isRegistered && (nookId || profile.nookId) ? (
+                          <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[var(--nook-primary-soft)] border border-[var(--nook-primary)]/30 text-[11px] font-semibold font-mono-tabular text-[var(--nook-primary)]">
+                            <AtSign className="w-2.5 h-2.5" />
+                            {nookId || profile.nookId}
+                          </span>
+                        ) : null}
+                      </div>
                       <div className="flex items-center gap-2 flex-wrap text-xs text-[var(--nook-text-muted)]">
                         <span className="truncate">
                           {profile.isRegistered
@@ -388,7 +411,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
                 <div className="space-y-1.5">
                   <label htmlFor="profile-guest-name" className="text-xs font-semibold">
-                    Guest Name
+                    {profile.isRegistered ? 'User Name' : 'Guest Name'}
                   </label>
                   <input
                     id="profile-guest-name"
@@ -402,6 +425,31 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
                 {profile.isRegistered ? (
                   <>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <label htmlFor="profile-nook-id" className="font-semibold">
+                          Unique Nook ID
+                        </label>
+                        <span className="text-[11px] text-[var(--nook-text-muted)]">
+                          Visible when someone opens your profile
+                        </span>
+                      </div>
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-[var(--nook-primary)] pointer-events-none">
+                          @
+                        </span>
+                        <input
+                          id="profile-nook-id"
+                          type="text"
+                          maxLength={20}
+                          value={nookId}
+                          onChange={(e) => setNookId(sanitizeNookId(e.target.value))}
+                          placeholder="choose_your_nook_id"
+                          className="w-full h-10 pl-8 pr-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm font-mono-tabular focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+                        />
+                      </div>
+                    </div>
+
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <label htmlFor="profile-status" className="font-semibold">
@@ -541,6 +589,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   <ul className="space-y-1 text-xs text-[var(--nook-text)]">
                     <li className="flex items-center gap-2">
                       <Check className="w-3.5 h-3.5 text-[var(--nook-primary)] shrink-0" />
+                      <span>Claim your own unique Nook ID (@handle)</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="w-3.5 h-3.5 text-[var(--nook-primary)] shrink-0" />
                       <span>Add Friends &amp; start private 1-to-1 chats and calls</span>
                     </li>
                     <li className="flex items-center gap-2">
@@ -550,10 +602,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     <li className="flex items-center gap-2">
                       <Check className="w-3.5 h-3.5 text-[var(--nook-primary)] shrink-0" />
                       <span>Save your user name, photo &amp; theme across devices</span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-[var(--nook-primary)] shrink-0" />
-                      <span>Keep your private email hidden from everyone else</span>
                     </li>
                   </ul>
                 </div>
@@ -886,7 +934,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   type="text"
                   value={friendSearch}
                   onChange={(e) => setFriendSearch(e.target.value)}
-                  placeholder="Search by Guest Name…"
+                  placeholder="Search by Name or @Nook ID…"
                   className="w-full h-9 px-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
                 />
                 <div className="space-y-1.5 max-h-40 overflow-y-auto nook-scroll">

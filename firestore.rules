@@ -55,15 +55,24 @@ service cloud.firestore {
       return name is string && name.size() >= 2 && name.size() <= 24;
     }
 
+    function isValidNookId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 20 && id.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidHashId(id) {
+      return id is string && id.size() == 64 && id.matches('^[a-f0-9]+$');
+    }
+
     // ====================
     // Validation Blueprints
     // ====================
     function isValidPublicProfile(data, userId) {
       return data.keys().hasAll(['uid', 'guestName', 'themeIndex', 'isRegistered', 'isPublic', 'isOnline', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'guestName', 'themeIndex', 'photoDataUrl', 'statusText', 'friendCount', 'isRegistered', 'isPublic', 'isOnline', 'lastSeenAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'guestName', 'nookId', 'themeIndex', 'photoDataUrl', 'statusText', 'friendCount', 'isRegistered', 'isPublic', 'isOnline', 'lastSeenAt', 'createdAt', 'updatedAt'])
         && data.uid == userId
         && data.uid == request.auth.uid
         && isValidGuestName(data.guestName)
+        && (!('nookId' in data) || (data.nookId is string && (data.nookId.size() == 0 || (data.isRegistered == true && isValidNookId(data.nookId)))))
         && isValidThemeIndex(data.themeIndex)
         && (!('photoDataUrl' in data) || isValidPhotoUrl(data.photoDataUrl))
         && (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 80 && (data.statusText.size() == 0 || data.isRegistered == true)))
@@ -76,6 +85,37 @@ service cloud.firestore {
         && (!('lastSeenAt' in data) || data.lastSeenAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidNookIdClaim(data, nookId) {
+      return data.keys().hasAll(['nookId', 'uid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['nookId', 'uid', 'createdAt', 'updatedAt'])
+        && data.nookId == nookId
+        && isValidNookId(data.nookId)
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameClaim(data, usernameHash) {
+      return data.keys().hasAll(['usernameHash', 'uid', 'createdAt'])
+        && data.keys().hasOnly(['usernameHash', 'uid', 'createdAt'])
+        && data.usernameHash == usernameHash
+        && isValidHashId(data.usernameHash)
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEmailClaim(data, emailHash) {
+      return data.keys().hasAll(['emailHash', 'uid', 'createdAt'])
+        && data.keys().hasOnly(['emailHash', 'uid', 'createdAt'])
+        && data.emailHash == emailHash
+        && isValidHashId(data.emailHash)
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.createdAt is timestamp;
     }
 
     function isValidPrivateAccount(data, userId) {
@@ -455,8 +495,8 @@ service cloud.firestore {
         && (!existing().isRegistered || incoming().isRegistered == true)
         && userId == request.auth.uid
         && (
-          // Action: Owner updates display profile, one-liner status, or presence
-          incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'themeIndex', 'photoDataUrl', 'statusText', 'friendCount', 'isRegistered', 'isOnline', 'lastSeenAt', 'updatedAt'])
+          // Action: Owner updates display profile, unique Nook ID, one-liner status, or presence
+          incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'nookId', 'themeIndex', 'photoDataUrl', 'statusText', 'friendCount', 'isRegistered', 'isOnline', 'lastSeenAt', 'updatedAt'])
           // Action: Owner syncs public friend count
           || incoming().diff(existing()).affectedKeys().hasOnly(['friendCount', 'updatedAt'])
         );
@@ -893,6 +933,40 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNote', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(reportId) && isAdmin();
+    }
+
+    match /nookIds/{nookId} {
+      allow get: if isSignedIn() && isValidNookId(nookId);
+      allow list: if false;
+      allow create: if isRegisteredUser()
+        && isValidNookId(nookId)
+        && isValidNookIdClaim(incoming(), nookId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidNookId(nookId) && (existing().uid == request.auth.uid || isAdmin());
+    }
+
+    match /usernames/{usernameHash} {
+      allow get: if isSignedIn() && isValidHashId(usernameHash);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidHashId(usernameHash)
+        && isValidUsernameClaim(incoming(), usernameHash)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidHashId(usernameHash) && isAdmin();
+    }
+
+    match /emailClaims/{emailHash} {
+      allow get: if isSignedIn() && isValidHashId(emailHash);
+      allow list: if false;
+      allow create: if isRegisteredUser()
+        && isValidHashId(emailHash)
+        && isValidEmailClaim(incoming(), emailHash)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidHashId(emailHash) && isAdmin();
     }
   }
 }

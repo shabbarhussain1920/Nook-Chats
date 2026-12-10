@@ -11,6 +11,13 @@ interface HubTopBarProps {
   openReportCount: number;
   showModerationButton: boolean;
   isDark: boolean;
+  backgroundRoom?: {
+    id: string;
+    name: string;
+    unreadCount: number;
+    inVideoStage: boolean;
+  } | null;
+  onReturnToBackgroundRoom?: () => void;
   onGoHome: () => void;
   onToggleDark: () => void;
   onOpenInbox: () => void;
@@ -25,6 +32,8 @@ export const HubTopBar: React.FC<HubTopBarProps> = ({
   openReportCount,
   showModerationButton,
   isDark,
+  backgroundRoom,
+  onReturnToBackgroundRoom,
   onGoHome,
   onToggleDark,
   onOpenInbox,
@@ -33,23 +42,40 @@ export const HubTopBar: React.FC<HubTopBarProps> = ({
 }) => {
   return (
     <header className="h-12 sm:h-14 px-2.5 sm:px-6 border-b border-[var(--nook-border)] bg-[var(--nook-surface)] flex items-center justify-between gap-2 shrink-0">
-      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
         <a
           href="#home"
           onClick={(e) => {
             e.preventDefault();
             onGoHome();
           }}
-          className="font-display font-extrabold text-base sm:text-lg tracking-tight leading-none text-[var(--nook-text)] hover:text-[var(--nook-primary)] transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nook-primary)]"
+          className="font-display font-extrabold text-base sm:text-lg tracking-tight leading-none text-[var(--nook-text)] hover:text-[var(--nook-primary)] transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nook-primary)] shrink-0"
           aria-label="Nook — Go to home page"
           title="Go to Home"
         >
           Nook
         </a>
-        <span className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] shrink-0 whitespace-nowrap">
-          <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
-          Live
-        </span>
+        {backgroundRoom && onReturnToBackgroundRoom ? (
+          <button
+            type="button"
+            onClick={onReturnToBackgroundRoom}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 cursor-pointer min-w-0 max-w-[165px] sm:max-w-[240px]"
+            title={`Return to active group "${backgroundRoom.name}"`}
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+            <span className="truncate">{backgroundRoom.name}</span>
+            {backgroundRoom.unreadCount > 0 ? (
+              <span className="min-w-[16px] h-4 px-1 rounded-full bg-emerald-600 text-white text-[10px] font-mono-tabular font-bold flex items-center justify-center shrink-0">
+                {backgroundRoom.unreadCount}
+              </span>
+            ) : null}
+          </button>
+        ) : (
+          <span className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] shrink-0 whitespace-nowrap">
+            <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
+            Live
+          </span>
+        )}
       </div>
 
       <div className="flex items-center gap-1 sm:gap-2 min-w-0">
@@ -85,8 +111,8 @@ export const HubTopBar: React.FC<HubTopBarProps> = ({
           type="button"
           onClick={onOpenInbox}
           className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center bg-[var(--nook-surface-muted)] hover:opacity-85 cursor-pointer shrink-0"
-          title="Direct Chats Inbox"
-          aria-label="Open direct chats inbox"
+          title="Friend Messages & Notifications"
+          aria-label="Open friend messages and notifications"
         >
           <Mail className="w-4 h-4" />
           {pendingDirectCount > 0 ? (
