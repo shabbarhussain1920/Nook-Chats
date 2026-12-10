@@ -60,12 +60,14 @@ service cloud.firestore {
     // ====================
     function isValidPublicProfile(data, userId) {
       return data.keys().hasAll(['uid', 'guestName', 'themeIndex', 'isRegistered', 'isPublic', 'isOnline', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'guestName', 'themeIndex', 'photoDataUrl', 'isRegistered', 'isPublic', 'isOnline', 'lastSeenAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'guestName', 'themeIndex', 'photoDataUrl', 'statusText', 'friendCount', 'isRegistered', 'isPublic', 'isOnline', 'lastSeenAt', 'createdAt', 'updatedAt'])
         && data.uid == userId
         && data.uid == request.auth.uid
         && isValidGuestName(data.guestName)
         && isValidThemeIndex(data.themeIndex)
         && (!('photoDataUrl' in data) || isValidPhotoUrl(data.photoDataUrl))
+        && (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 80 && (data.statusText.size() == 0 || data.isRegistered == true)))
+        && (!('friendCount' in data) || (data.friendCount is int && data.friendCount >= 0 && data.friendCount <= 10000))
         && data.isRegistered is bool
         && (data.isRegistered == false || isRegisteredUser())
         && data.isPublic is bool
@@ -78,10 +80,11 @@ service cloud.firestore {
 
     function isValidPrivateAccount(data, userId) {
       return data.keys().hasAll(['uid', 'policyVersion', 'policyAcceptedAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'policyVersion', 'policyAcceptedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'policyVersion', 'policyAcceptedAt', 'email', 'updatedAt'])
         && data.uid == userId
         && data.uid == request.auth.uid
         && data.policyVersion is string && data.policyVersion.size() >= 1 && data.policyVersion.size() <= 32
+        && (!('email' in data) || (data.email is string && data.email.size() <= 120 && (data.email.size() == 0 || data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$'))))
         && data.policyAcceptedAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -333,6 +336,18 @@ service cloud.firestore {
         || get(/databases/$(database)/documents/rooms/$(roomId)/mutes/$(request.auth.uid)).data.mutedUntil <= request.time;
     }
 
+    function areAcceptedFriends(pairDocId) {
+      return exists(/databases/$(database)/documents/friendRequests/$(pairDocId))
+        && get(/databases/$(database)/documents/friendRequests/$(pairDocId)).data.status == 'accepted'
+        && request.auth.uid in get(/databases/$(database)/documents/friendRequests/$(pairDocId)).data.participants;
+    }
+
+    function hasActiveDirectChat(pairDocId) {
+      return exists(/databases/$(database)/documents/directChats/$(pairDocId))
+        && get(/databases/$(database)/documents/directChats/$(pairDocId)).data.status == 'active'
+        && request.auth.uid in get(/databases/$(database)/documents/directChats/$(pairDocId)).data.participants;
+    }
+
     // ====================
     // Collections
     // ====================
@@ -356,8 +371,14 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && (!existing().isRegistered || incoming().isRegistered == true)
         && userId == request.auth.uid
-        && incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'themeIndex', 'photoDataUrl', 'isRegistered', 'isOnline', 'lastSeenAt', 'updatedAt']);
+        && (
+          // Action: Owner updates display profile, one-liner status, or presence
+          incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'themeIndex', 'photoDataUrl', 'statusText', 'friendCount', 'isRegistered', 'isOnline', 'lastSeenAt', 'updatedAt'])
+          // Action: Owner syncs public friend count
+          || incoming().diff(existing()).affectedKeys().hasOnly(['friendCount', 'updatedAt'])
+        );
       allow delete: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
     }
 
@@ -378,10 +399,18 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().updatedAt == request.time
         && (
+          // Action: Accept or re-accept compliance policy
           (docId == 'account'
             && isValidPrivateAccount(incoming(), userId)
             && incoming().policyAcceptedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly(['policyVersion', 'policyAcceptedAt', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['policyVersion', 'policyAcceptedAt', 'email', 'updatedAt']))
+          // Action: Update private account email address
+          || (docId == 'account'
+            && isValidPrivateAccount(incoming(), userId)
+            && incoming().policyVersion == existing().policyVersion
+            && incoming().policyAcceptedAt == existing().policyAcceptedAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']))
+          // Action: Update read cursors
           || (docId == 'readCursors'
             && isValidReadCursors(incoming(), userId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['cursors', 'updatedAt']))
@@ -539,14 +568,14 @@ service cloud.firestore {
         && isValidLongId(chatId)
         && isValidDirectChat(incoming(), chatId)
         && incoming().requesterUid == request.auth.uid
-        && incoming().status == 'pending'
+        && (incoming().status == 'pending' || (incoming().status == 'active' && areAcceptedFriends(chatId)))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isSignedIn()
         && isValidLongId(chatId)
         && isValidDirectChat(incoming(), chatId)
         && request.auth.uid in existing().participants
-        && existing().status != 'declined'
+        && (existing().status != 'declined' || areAcceptedFriends(chatId))
         && incoming().id == existing().id
         && incoming().participants == existing().participants
         && incoming().requesterUid == existing().requesterUid
@@ -559,6 +588,11 @@ service cloud.firestore {
             && request.auth.uid == existing().recipientUid
             && incoming().status in ['active', 'declined']
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          // Action: Accepted friends immediately activate pending or previously declined direct chat
+          || (existing().status in ['pending', 'declined']
+            && areAcceptedFriends(chatId)
+            && incoming().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
           // Action: Either participant updates active chat metadata (last message or profile sync)
           || (existing().status == 'active'
             && incoming().status == 'active'
@@ -569,7 +603,10 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidLongId(chatId) && isValidId(messageId)
           && request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participants;
-        allow list: if isSignedIn() && isValidLongId(chatId) && existing().containerId == chatId && ('participants' in existing()) && request.auth.uid in existing().participants;
+        allow list: if isSignedIn()
+          && isValidLongId(chatId)
+          && request.auth.uid in existing().participants
+          && request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participants;
         allow create: if isSignedIn()
           && isValidLongId(chatId)
           && isValidId(messageId)
@@ -599,8 +636,10 @@ service cloud.firestore {
       match /calls/{callId} {
         allow get: if isSignedIn() && isValidLongId(chatId) && isValidId(callId)
           && (request.auth.uid == existing().callerUid || request.auth.uid == existing().calleeUid);
-        allow list: if isSignedIn() && isValidLongId(chatId) && existing().chatId == chatId
-          && (request.auth.uid == existing().callerUid || request.auth.uid == existing().calleeUid);
+        allow list: if isSignedIn()
+          && isValidLongId(chatId)
+          && existing().chatId == chatId
+          && request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participants;
         allow create: if isSignedIn()
           && isValidLongId(chatId)
           && isValidId(callId)
@@ -631,20 +670,22 @@ service cloud.firestore {
     }
 
     match /friendRequests/{requestId} {
-      allow get: if isRegisteredUser() && isValidLongId(requestId) && (resource == null || request.auth.uid in existing().participants);
-      allow list: if isRegisteredUser() && request.auth.uid in existing().participants;
-      allow create: if isRegisteredUser()
+      allow get: if isSignedIn() && isValidLongId(requestId) && (resource == null || request.auth.uid in existing().participants);
+      allow list: if isSignedIn() && request.auth.uid in existing().participants;
+      allow create: if isSignedIn()
         && isValidLongId(requestId)
         && isValidFriendRequest(incoming(), requestId)
-        && incoming().fromUid == request.auth.uid
-        && incoming().status == 'pending'
+        && request.auth.uid in incoming().participants
+        && (
+          (incoming().fromUid == request.auth.uid && incoming().status == 'pending')
+          || (incoming().status == 'accepted' && hasActiveDirectChat(requestId))
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isRegisteredUser()
+      allow update: if isSignedIn()
         && isValidLongId(requestId)
         && isValidFriendRequest(incoming(), requestId)
         && existing().status == 'pending'
-        && request.auth.uid == existing().toUid
         && incoming().status in ['accepted', 'declined']
         && incoming().id == existing().id
         && incoming().participants == existing().participants
@@ -652,8 +693,12 @@ service cloud.firestore {
         && incoming().toUid == existing().toUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if isRegisteredUser() && isValidLongId(requestId) && (request.auth.uid in existing().participants || isAdmin());
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (
+          request.auth.uid == existing().toUid
+          || (incoming().status == 'accepted' && hasActiveDirectChat(requestId))
+        );
+      allow delete: if isSignedIn() && isValidLongId(requestId) && (request.auth.uid in existing().participants || isAdmin());
     }
 
     match /reports/{reportId} {

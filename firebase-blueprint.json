@@ -2,13 +2,15 @@
   "entities": {
     "PublicProfile": {
       "title": "PublicProfile",
-      "description": "Public community identity for a Nook user (strictly zero PII such as email).",
+      "description": "Public community identity for a Nook user: profile pic, Guest Name, one-liner status (registered users), and public friend count only (strictly zero PII such as email).",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "guestName": { "type": "string", "minLength": 2, "maxLength": 24 },
         "themeIndex": { "type": "integer" },
         "photoDataUrl": { "type": "string", "maxLength": 260000 },
+        "statusText": { "type": "string", "maxLength": 80 },
+        "friendCount": { "type": "integer" },
         "isRegistered": { "type": "boolean" },
         "isPublic": { "type": "boolean" },
         "isOnline": { "type": "boolean" },
@@ -20,12 +22,13 @@
     },
     "PrivateAccount": {
       "title": "PrivateAccount",
-      "description": "Owner-only compliance record and private account metadata.",
+      "description": "Owner-only compliance record and private contact/account email (strictly isolated PII, never shown in chat).",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "policyVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
         "policyAcceptedAt": { "type": "string", "format": "date-time" },
+        "email": { "type": "string", "maxLength": 120, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "policyVersion", "policyAcceptedAt", "updatedAt"]
@@ -123,7 +126,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "containerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "containerId": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "senderName": { "type": "string", "minLength": 2, "maxLength": 24 },
         "senderThemeIndex": { "type": "integer" },
@@ -218,7 +221,7 @@
     },
     "FriendRequest": {
       "title": "FriendRequest",
-      "description": "Friend request or friendship between two registered Google users.",
+      "description": "Friend request or accepted friendship between two Nook users.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -312,7 +315,7 @@
     },
     "/friendRequests/{requestId}": {
       "schema": { "$ref": "#/entities/FriendRequest" },
-      "description": "Registered-user-only friend requests and friendships."
+      "description": "Friend requests and accepted friendships between Nook users."
     },
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/ContentReport" },

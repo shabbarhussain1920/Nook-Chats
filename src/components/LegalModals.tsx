@@ -89,7 +89,7 @@ export const LegalCenterModal: React.FC<LegalCenterModalProps> = ({
               <div className="space-y-1">
                 <h3 className="font-display font-bold text-base">3. User-Generated Content (UGC)</h3>
                 <p className="text-[var(--nook-text-muted)]">
-                  You remain responsible for text, photos, stickers, 10-second clips, and live audio/video shared in Nook. Do not upload copyrighted material without permission or share private personal data of others.
+                  You remain responsible for text, photos, stickers, and live audio/video shared in Nook. Do not upload copyrighted material without permission or share private personal data of others.
                 </p>
               </div>
             </>
@@ -112,7 +112,7 @@ export const LegalCenterModal: React.FC<LegalCenterModalProps> = ({
               <div className="space-y-1">
                 <h3 className="font-display font-bold text-base">3. Just-in-Time Media Permissions</h3>
                 <p className="text-[var(--nook-text-muted)]">
-                  Camera and microphone access are requested only at the moment you click Camera, 10s Video, Video Stage, or a 1-to-1 Voice/Video Call. Live WebRTC streams are peer-to-peer and are never recorded on Nook servers.
+                  Camera and microphone access are requested only at the moment you click Camera, Video Stage, or a 1-to-1 Voice/Video Call. Live WebRTC streams are peer-to-peer and are never recorded on Nook servers.
                 </p>
               </div>
             </>

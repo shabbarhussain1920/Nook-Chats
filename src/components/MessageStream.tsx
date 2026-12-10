@@ -13,7 +13,6 @@ import {
   Shield,
   Smile,
   Trash2,
-  Video,
   VolumeX,
   X,
 } from 'lucide-react';
@@ -29,7 +28,7 @@ import {
   StickerPayload,
   StickerShape,
 } from '../types/nook';
-import { compressImageFile, fileToBoundedVideoDataUrl } from '../utils/media';
+import { compressImageFile } from '../utils/media';
 import { formatRemainingTime } from '../utils/names';
 import { Avatar } from './Avatar';
 import { CameraCaptureModal } from './CameraCaptureModal';
@@ -153,7 +152,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   const [composerError, setComposerError] = useState<string | null>(null);
 
   const [stickersOpen, setStickersOpen] = useState(false);
-  const [cameraMode, setCameraMode] = useState<'photo' | 'video' | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [videoModal, setVideoModal] = useState<{ url: string; senderName: string } | null>(null);
   const [imageModal, setImageModal] = useState<{
     url: string;
@@ -163,9 +162,10 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
-  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const openMenuRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const hasScrolledInitiallyRef = useRef(false);
   const typingTimeoutRef = useRef<number | null>(null);
 
   const canModerate = isGlobalAdmin || (Boolean(roomHostUid) && roomHostUid === currentUid);
@@ -195,7 +195,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
 
   useEffect(() => {
     if (!searchQuery.trim()) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      const behavior: ScrollBehavior = hasScrolledInitiallyRef.current ? 'smooth' : 'auto';
+      bottomRef.current?.scrollIntoView({ behavior });
+      if (visibleMessages.length > 0) {
+        hasScrolledInitiallyRef.current = true;
+      }
     }
   }, [visibleMessages.length, searchQuery]);
 
@@ -239,23 +243,27 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   };
 
   const handleSendText = async (overrideText?: string) => {
-    const content = (overrideText !== undefined ? overrideText : draft).trim();
+    const rawDraft = overrideText !== undefined ? overrideText : draft;
+    const content = rawDraft.trim();
     if (!content || content.length > 500 || isCurrentlyMuted) return;
+    const savedReply = replyTo;
     setComposerError(null);
-    setSending(true);
+    if (overrideText === undefined) setDraft('');
+    setReplyTo(null);
+    if (onTypingChange) onTypingChange(false);
+    composerRef.current?.focus();
     try {
       await onSendMessage({
         type: 'text',
         text: content,
-        replyTo: replyTo || undefined,
+        replyTo: savedReply || undefined,
       });
-      if (overrideText === undefined) setDraft('');
-      setReplyTo(null);
-      if (onTypingChange) onTypingChange(false);
     } catch (err) {
+      if (overrideText === undefined) {
+        setDraft((cur) => (cur ? cur : rawDraft));
+      }
+      if (savedReply) setReplyTo((cur) => cur || savedReply);
       setComposerError(err instanceof Error ? err.message : 'Failed to send message.');
-    } finally {
-      setSending(false);
     }
   };
 
@@ -275,28 +283,6 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       setReplyTo(null);
     } catch (err) {
       setComposerError(err instanceof Error ? err.message : 'Failed to upload photo.');
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || isCurrentlyMuted) return;
-    setComposerError(null);
-    setSending(true);
-    try {
-      const { dataUrl, durationSec } = await fileToBoundedVideoDataUrl(file);
-      await onSendMessage({
-        type: 'video',
-        mediaUrl: dataUrl,
-        mediaDurationSec: durationSec,
-        replyTo: replyTo || undefined,
-      });
-      setReplyTo(null);
-    } catch (err) {
-      setComposerError(err instanceof Error ? err.message : 'Failed to send video clip.');
     } finally {
       setSending(false);
     }
@@ -850,31 +836,18 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                 <button
                   type="button"
                   disabled={sending}
-                  onClick={() => setCameraMode('photo')}
+                  onClick={() => setCameraOpen(true)}
                   className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
                   title="Take photo with camera"
                   aria-label="Take photo with camera"
                 >
                   <Camera className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
                 </button>
-                <button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => setCameraMode('video')}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    videoInputRef.current?.click();
-                  }}
-                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
-                  title="Record 10s video clip"
-                  aria-label="Record 10s video clip"
-                >
-                  <Video className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
-                </button>
               </div>
 
               <div className="flex-1 relative min-w-0">
                 <textarea
+                  ref={composerRef}
                   rows={1}
                   maxLength={500}
                   value={draft}
@@ -916,13 +889,6 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                 className="hidden"
                 onChange={(e) => void handleGalleryUpload(e)}
               />
-              <input
-                ref={videoInputRef}
-                type="file"
-                accept="video/*"
-                className="hidden"
-                onChange={(e) => void handleVideoFileUpload(e)}
-              />
             </div>
           </div>
         )}
@@ -954,22 +920,13 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       />
 
       <CameraCaptureModal
-        isOpen={cameraMode !== null}
-        mode={cameraMode || 'photo'}
-        onClose={() => setCameraMode(null)}
+        isOpen={cameraOpen}
+        mode="photo"
+        onClose={() => setCameraOpen(false)}
         onCapturePhoto={(dataUrl) => {
           void onSendMessage({
             type: 'photo',
             mediaUrl: dataUrl,
-            replyTo: replyTo || undefined,
-          });
-          setReplyTo(null);
-        }}
-        onCaptureVideo={(dataUrl, durationSec) => {
-          void onSendMessage({
-            type: 'video',
-            mediaUrl: dataUrl,
-            mediaDurationSec: durationSec,
             replyTo: replyTo || undefined,
           });
           setReplyTo(null);

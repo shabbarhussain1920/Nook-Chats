@@ -20,15 +20,18 @@ import { compressImageFile } from '../utils/media';
 import { sanitizeGuestName } from '../utils/names';
 import { Avatar } from './Avatar';
 import { CameraCaptureModal } from './CameraCaptureModal';
+import { FriendSummary } from './DirectChatViews';
 import { ProfilePhotoViewerModal } from './MessageModals';
 
 interface ProfileModalProps {
   isOpen: boolean;
   initialTab?: 'profile' | 'friends' | 'blocked';
   profile: PublicProfile;
-  userEmail?: string | null;
+  accountEmail: string;
+  googleEmail?: string | null;
   blockedUsers: BlockedUser[];
   friendRequests: FriendRequest[];
+  friends: FriendSummary[];
   registeredDirectory: PublicProfile[];
   onClose: () => void;
   onPreviewTheme: (themeIndex: number) => void;
@@ -36,10 +39,13 @@ interface ProfileModalProps {
     guestName: string;
     themeIndex: number;
     photoDataUrl: string;
+    email: string;
+    statusText: string;
   }) => Promise<void>;
   onUpgradeWithGoogle: () => Promise<void>;
   onAcceptFriend: (req: FriendRequest) => Promise<void>;
   onDeclineOrRemoveFriend: (req: FriendRequest) => Promise<void>;
+  onRemoveFriend: (friend: FriendSummary) => Promise<void>;
   onSendFriendRequest: (target: PublicProfile) => Promise<void>;
   onOpenDirectChatFromFriend: (target: {
     uid: string;
@@ -47,6 +53,14 @@ interface ProfileModalProps {
     themeIndex: number;
     photoDataUrl?: string;
   }) => Promise<void>;
+  onSelectPerson: (person: {
+    uid: string;
+    guestName: string;
+    themeIndex: number;
+    photoDataUrl?: string;
+    isRegistered: boolean;
+  }) => void;
+  onBlockUser: (person: { uid: string; guestName: string }) => void;
   onUnblockUser: (blockedUid: string) => Promise<void>;
   onOpenLegal: () => void;
   onDeleteAccount: () => Promise<void>;
@@ -57,9 +71,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   isOpen,
   initialTab = 'profile',
   profile,
-  userEmail,
+  accountEmail,
+  googleEmail,
   blockedUsers,
   friendRequests,
+  friends,
   registeredDirectory,
   onClose,
   onPreviewTheme,
@@ -67,8 +83,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onUpgradeWithGoogle,
   onAcceptFriend,
   onDeclineOrRemoveFriend,
+  onRemoveFriend,
   onSendFriendRequest,
   onOpenDirectChatFromFriend,
+  onSelectPerson,
+  onBlockUser,
   onUnblockUser,
   onOpenLegal,
   onDeleteAccount,
@@ -76,6 +95,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 }) => {
   const [tab, setTab] = useState<'profile' | 'friends' | 'blocked'>(initialTab);
   const [guestName, setGuestName] = useState(profile.guestName);
+  const [statusText, setStatusText] = useState(profile.statusText || '');
+  const [email, setEmail] = useState(accountEmail || googleEmail || '');
   const [themeIndex, setThemeIndex] = useState(profile.themeIndex);
   const [photoDataUrl, setPhotoDataUrl] = useState(profile.photoDataUrl || '');
   const [saving, setSaving] = useState(false);
@@ -85,6 +106,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
   const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
   const [friendSearch, setFriendSearch] = useState('');
+  const [busyFriendId, setBusyFriendId] = useState<string | null>(null);
+  const [friendError, setFriendError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -92,12 +115,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     if (isOpen) {
       setTab(initialTab);
       setGuestName(profile.guestName);
+      setStatusText(profile.statusText || '');
+      setEmail(accountEmail || googleEmail || '');
       setThemeIndex(profile.themeIndex);
       setPhotoDataUrl(profile.photoDataUrl || '');
       setError(null);
       setConfirmDeleteOpen(false);
     }
-  }, [isOpen, initialTab, profile]);
+  }, [isOpen, initialTab, profile, accountEmail, googleEmail]);
 
   if (!isOpen) return null;
 
@@ -126,10 +151,24 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       setError('Guest Name must be 2–24 characters.');
       return;
     }
+    const cleanedEmail = email.trim().slice(0, 120);
+    if (cleanedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    const cleanedStatus = profile.isRegistered
+      ? statusText.replace(/[\r\n]+/g, ' ').trim().slice(0, 80)
+      : '';
     setSaving(true);
     setError(null);
     try {
-      await onSaveProfile({ guestName: cleaned, themeIndex, photoDataUrl });
+      await onSaveProfile({
+        guestName: cleaned,
+        themeIndex,
+        photoDataUrl,
+        email: cleanedEmail,
+        statusText: cleanedStatus,
+      });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save profile.');
@@ -138,23 +177,26 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     }
   };
 
+  const directoryByUid = new Map(registeredDirectory.map((u) => [u.uid, u]));
   const incomingFriends = friendRequests.filter(
     (r) => r.status === 'pending' && r.toUid === profile.uid
   );
-  const activeFriends = friendRequests.filter((r) => r.status === 'accepted');
   const sentFriends = friendRequests.filter(
     (r) => r.status === 'pending' && r.fromUid === profile.uid
   );
 
-  const existingFriendPartnerUids = new Set(
-    friendRequests.flatMap((r) => r.participants).filter((id) => id !== profile.uid)
-  );
+  const existingFriendPartnerUids = new Set([
+    ...friends.map((f) => f.uid),
+    ...friendRequests
+      .filter((r) => r.status === 'pending' || r.status === 'accepted')
+      .flatMap((r) => r.participants)
+      .filter((id) => id !== profile.uid),
+  ]);
   const blockedSet = new Set(blockedUsers.map((b) => b.blockedUid));
 
   const discoverableMembers = registeredDirectory.filter(
     (u) =>
       u.uid !== profile.uid &&
-      u.isRegistered &&
       !existingFriendPartnerUids.has(u.uid) &&
       !blockedSet.has(u.uid) &&
       (!friendSearch.trim() ||
@@ -197,10 +239,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 : 'bg-[var(--nook-surface-muted)] text-[var(--nook-text-muted)]'
             }`}
           >
-            <span>Friends</span>
+            <span>Friends ({friends.length})</span>
             {incomingFriends.length > 0 ? (
               <span className="px-1.5 py-0.5 rounded-full bg-black/20 text-[10px] font-mono-tabular">
-                {incomingFriends.length}
+                +{incomingFriends.length}
               </span>
             ) : null}
           </button>
@@ -306,11 +348,32 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       <p className="font-display font-bold text-base truncate">
                         {guestName || profile.guestName}
                       </p>
-                      <p className="text-xs text-[var(--nook-text-muted)] truncate">
-                        {profile.isRegistered
-                          ? `Registered${userEmail ? ` (${userEmail} · hidden in chat)` : ''}`
-                          : 'Guest Account · Tap photo to change'}
-                      </p>
+                      <div className="flex items-center gap-2 flex-wrap text-xs text-[var(--nook-text-muted)]">
+                        <span className="truncate">
+                          {profile.isRegistered
+                            ? 'Registered Account (Verified once)'
+                            : 'Guest Account'}
+                        </span>
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-1 font-medium text-[var(--nook-text)]">
+                          <Users className="w-3 h-3 text-[var(--nook-primary)]" />
+                          {friends.length} {friends.length === 1 ? 'Friend' : 'Friends'}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setPhotoMenuOpen((prev) => !prev)}
+                          className="text-xs font-semibold text-[var(--nook-primary)] hover:underline cursor-pointer"
+                        >
+                          {photoDataUrl ? 'Change profile photo' : 'Add profile photo'}
+                        </button>
+                        {photoDataUrl !== (profile.photoDataUrl || '') ? (
+                          <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                            · Save changes to apply
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
                   <input
@@ -334,6 +397,56 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     onChange={(e) => setGuestName(e.target.value)}
                     className="w-full h-10 px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
                   />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label htmlFor="profile-status" className="font-semibold">
+                      One-liner status
+                    </label>
+                    <span className="text-[11px] text-[var(--nook-text-muted)] font-mono-tabular">
+                      {profile.isRegistered ? `${statusText.length}/80` : 'Registered users'}
+                    </span>
+                  </div>
+                  <input
+                    id="profile-status"
+                    type="text"
+                    maxLength={80}
+                    disabled={!profile.isRegistered}
+                    value={profile.isRegistered ? statusText : ''}
+                    onChange={(e) => setStatusText(e.target.value.replace(/[\r\n]+/g, ' '))}
+                    placeholder={
+                      profile.isRegistered
+                        ? 'Add a one-liner status shown on your profile…'
+                        : 'Register once with Google to set a one-liner status'
+                    }
+                    className="w-full h-10 px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] disabled:opacity-60 disabled:cursor-not-allowed"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label htmlFor="profile-email" className="font-semibold">
+                      Email address
+                    </label>
+                    <span className="text-[11px] text-[var(--nook-text-muted)]">
+                      Private · Hidden from everyone
+                    </span>
+                  </div>
+                  <input
+                    id="profile-email"
+                    type="email"
+                    maxLength={120}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="Add or update your email address"
+                    className="w-full h-10 px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+                  />
+                  {profile.isRegistered && googleEmail && email.trim().toLowerCase() !== googleEmail.toLowerCase() ? (
+                    <p className="text-[11px] text-[var(--nook-text-muted)]">
+                      Google sign-in email (only visible to you): {googleEmail}
+                    </p>
+                  ) : null}
                 </div>
 
                 <div className="space-y-1.5">
@@ -395,9 +508,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
               {!profile.isRegistered ? (
                 <div className="rounded-2xl p-4 bg-[var(--nook-primary-soft)] border border-[var(--nook-primary)]/30 space-y-2.5">
-                  <p className="font-display font-bold text-sm">Upgrade to Registered Account</p>
+                  <p className="font-display font-bold text-sm">Register Once with Google</p>
                   <p className="text-xs text-[var(--nook-text-muted)]">
-                    Link your Google account to unlock the Friends list and keep your Guest Name across sessions. Your email is never shown in chat.
+                    Register your account once with Google to unlock Friends and keep your Guest Name, profile photo, and email across sessions. Your email is never shown in chat.
                   </p>
                   <button
                     type="button"
@@ -408,17 +521,24 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       try {
                         await onUpgradeWithGoogle();
                       } catch (err) {
-                        setError(err instanceof Error ? err.message : 'Google upgrade failed.');
+                        setError(err instanceof Error ? err.message : 'Google registration failed.');
                       } finally {
                         setUpgrading(false);
                       }
                     }}
                     className="h-9 px-4 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold cursor-pointer disabled:opacity-60"
                   >
-                    {upgrading ? 'Linking Google…' : 'Upgrade with Google'}
+                    {upgrading ? 'Registering…' : 'Register with Google'}
                   </button>
                 </div>
-              ) : null}
+              ) : (
+                <div className="rounded-2xl p-3.5 bg-emerald-500/10 border border-emerald-500/25 flex items-center gap-2.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <p className="text-xs text-[var(--nook-text)]">
+                    <span className="font-semibold">Registered account</span> — one-time registration complete. You can update your email, Guest Name, and profile photo above anytime.
+                  </p>
+                </div>
+              )}
 
               {/* Safety, Legal & Data */}
               <div className="pt-3 border-t border-[var(--nook-border)] space-y-2.5">
@@ -487,206 +607,272 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
           {tab === 'friends' && (
             <div className="space-y-5">
-              {!profile.isRegistered ? (
-                <div className="rounded-2xl p-5 bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-center space-y-3">
-                  <Users className="w-8 h-8 mx-auto text-[var(--nook-primary)]" />
-                  <h3 className="font-display font-bold text-base">Friends require a Google account</h3>
-                  <p className="text-xs text-[var(--nook-text-muted)]">
-                    Guest accounts can join rooms and request 1-to-1 private chats. Link your Google account in Profile to unlock Friends.
+              {friendError ? (
+                <p className="text-xs text-red-600 dark:text-red-400 px-1">{friendError}</p>
+              ) : null}
+
+              {incomingFriends.length > 0 ? (
+                <section className="space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[var(--nook-text-muted)]">
+                    Friend requests ({incomingFriends.length})
                   </p>
-                  <button
-                    type="button"
-                    disabled={upgrading}
-                    onClick={async () => {
-                      setUpgrading(true);
-                      try {
-                        await onUpgradeWithGoogle();
-                      } finally {
-                        setUpgrading(false);
-                      }
-                    }}
-                    className="px-5 py-2.5 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold cursor-pointer"
-                  >
-                    {upgrading ? 'Linking…' : 'Link Google Account'}
-                  </button>
-                </div>
-              ) : (
-                <>
-                  {incomingFriends.length > 0 ? (
-                    <section className="space-y-2">
-                      <p className="text-xs font-bold uppercase tracking-wider text-[var(--nook-text-muted)]">
-                        Friend requests ({incomingFriends.length})
-                      </p>
-                      {incomingFriends.map((req) => (
-                        <div
-                          key={req.id}
-                          className="rounded-2xl p-3 bg-[var(--nook-surface-muted)] flex items-center justify-between gap-2"
+                  {incomingFriends.map((req) => {
+                    const liveFrom = directoryByUid.get(req.fromUid);
+                    const fromName = liveFrom?.guestName || req.fromName;
+                    const fromTheme = liveFrom?.themeIndex ?? req.fromThemeIndex;
+                    const fromPhoto = liveFrom?.photoDataUrl ?? req.fromPhoto;
+                    const isBusy = busyFriendId === req.id;
+                    return (
+                      <div
+                        key={req.id}
+                        className="rounded-2xl p-3 bg-[var(--nook-surface-muted)] flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Avatar
+                            name={fromName}
+                            themeIndex={fromTheme}
+                            photoDataUrl={fromPhoto}
+                            size="sm"
+                          />
+                          <span className="text-sm font-semibold truncate">{fromName}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setBusyFriendId(req.id);
+                              setFriendError(null);
+                              try {
+                                await onAcceptFriend(req);
+                              } catch (err) {
+                                setFriendError(
+                                  err instanceof Error ? err.message : 'Could not accept friend request.'
+                                );
+                              } finally {
+                                setBusyFriendId(null);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5 inline mr-1" />
+                            {isBusy ? 'Adding…' : 'Accept'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setBusyFriendId(req.id);
+                              setFriendError(null);
+                              try {
+                                await onDeclineOrRemoveFriend(req);
+                              } catch (err) {
+                                setFriendError(
+                                  err instanceof Error ? err.message : 'Could not decline request.'
+                                );
+                              } finally {
+                                setBusyFriendId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl border border-[var(--nook-border)] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </section>
+              ) : null}
+
+              <section className="space-y-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-[var(--nook-text-muted)]">
+                  Your Friends ({friends.length})
+                </p>
+                {friends.length === 0 ? (
+                  <p className="text-xs text-[var(--nook-text-muted)]">
+                    No friends added yet. Accept a friend or 1-to-1 chat request to add friends here.
+                  </p>
+                ) : (
+                  friends.map((friend) => {
+                    const isBusy = busyFriendId === friend.uid;
+                    const liveProf = directoryByUid.get(friend.uid);
+                    return (
+                      <div
+                        key={friend.uid}
+                        className="rounded-2xl p-3 bg-[var(--nook-surface-muted)] flex items-center justify-between gap-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSelectPerson({
+                              uid: friend.uid,
+                              guestName: friend.guestName,
+                              themeIndex: friend.themeIndex,
+                              photoDataUrl: friend.photoDataUrl,
+                              isRegistered: Boolean(liveProf?.isRegistered),
+                            })
+                          }
+                          className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
+                          title={`View ${friend.guestName}'s profile`}
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="relative shrink-0">
                             <Avatar
-                              name={req.fromName}
-                              themeIndex={req.fromThemeIndex}
-                              photoDataUrl={req.fromPhoto}
+                              name={friend.guestName}
+                              themeIndex={friend.themeIndex}
+                              photoDataUrl={friend.photoDataUrl}
                               size="sm"
                             />
-                            <span className="text-sm font-semibold truncate">{req.fromName}</span>
+                            {friend.isOnline ? (
+                              <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-[var(--nook-surface-muted)]" />
+                            ) : null}
                           </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => void onAcceptFriend(req)}
-                              className="px-3 py-1.5 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold cursor-pointer"
-                            >
-                              <Check className="w-3.5 h-3.5 inline mr-1" />
-                              Accept
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void onDeclineOrRemoveFriend(req)}
-                              className="px-2.5 py-1.5 rounded-xl border border-[var(--nook-border)] text-xs font-semibold cursor-pointer"
-                            >
-                              Decline
-                            </button>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold truncate group-hover:underline">
+                              {friend.guestName}
+                            </p>
+                            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                              <UserCheck className="w-3 h-3" />
+                              {friend.isOnline ? 'Friend · Online' : 'Friend'}
+                            </p>
                           </div>
-                        </div>
-                      ))}
-                    </section>
-                  ) : null}
-
-                  <section className="space-y-2">
-                    <p className="text-xs font-bold uppercase tracking-wider text-[var(--nook-text-muted)]">
-                      Your Friends ({activeFriends.length})
-                    </p>
-                    {activeFriends.length === 0 ? (
-                      <p className="text-xs text-[var(--nook-text-muted)]">
-                        No friends added yet.
-                      </p>
-                    ) : (
-                      activeFriends.map((req) => {
-                        const isFrom = req.fromUid === profile.uid;
-                        const friend = {
-                          uid: isFrom ? req.toUid : req.fromUid,
-                          guestName: isFrom ? req.toName : req.fromName,
-                          themeIndex: isFrom ? req.toThemeIndex : req.fromThemeIndex,
-                          photoDataUrl: isFrom ? req.toPhoto : req.fromPhoto,
-                        };
-                        return (
-                          <div
-                            key={req.id}
-                            className="rounded-2xl p-3 bg-[var(--nook-surface-muted)] flex items-center justify-between gap-2"
+                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setBusyFriendId(friend.uid);
+                              try {
+                                await onOpenDirectChatFromFriend(friend);
+                                onClose();
+                              } finally {
+                                setBusyFriendId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <Avatar
-                                name={friend.guestName}
-                                themeIndex={friend.themeIndex}
-                                photoDataUrl={friend.photoDataUrl}
-                                size="sm"
-                              />
-                              <div className="min-w-0">
-                                <p className="text-sm font-semibold truncate">{friend.guestName}</p>
-                                <p className="text-[11px] text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
-                                  <UserCheck className="w-3 h-3" />
-                                  Friend
-                                </p>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onClose();
-                                  void onOpenDirectChatFromFriend(friend);
-                                }}
-                                className="px-3 py-1.5 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
-                              >
-                                <MessageSquarePlus className="w-3.5 h-3.5" />
-                                Chat
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void onDeclineOrRemoveFriend(req)}
-                                className="px-2.5 py-1.5 rounded-xl border border-[var(--nook-border)] text-xs text-[var(--nook-text-muted)] hover:text-red-500 cursor-pointer"
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </section>
-
-                  {sentFriends.length > 0 ? (
-                    <section className="space-y-2">
-                      <p className="text-xs font-bold uppercase tracking-wider text-[var(--nook-text-muted)]">
-                        Sent requests ({sentFriends.length})
-                      </p>
-                      {sentFriends.map((req) => (
-                        <div
-                          key={req.id}
-                          className="rounded-2xl p-3 bg-[var(--nook-surface-muted)] flex items-center justify-between gap-2 opacity-80"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <Avatar
-                              name={req.toName}
-                              themeIndex={req.toThemeIndex}
-                              photoDataUrl={req.toPhoto}
-                              size="sm"
-                            />
-                            <span className="text-sm font-medium truncate">{req.toName}</span>
-                          </div>
-                          <span className="text-[11px] text-[var(--nook-text-muted)]">Pending</span>
-                        </div>
-                      ))}
-                    </section>
-                  ) : null}
-
-                  <section className="space-y-2 pt-2 border-t border-[var(--nook-border)]">
-                    <p className="text-xs font-bold uppercase tracking-wider text-[var(--nook-text-muted)]">
-                      Find Registered Members
-                    </p>
-                    <input
-                      type="text"
-                      value={friendSearch}
-                      onChange={(e) => setFriendSearch(e.target.value)}
-                      placeholder="Search by Guest Name…"
-                      className="w-full h-9 px-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
-                    />
-                    <div className="space-y-1.5 max-h-40 overflow-y-auto nook-scroll">
-                      {discoverableMembers.length === 0 ? (
-                        <p className="text-xs text-[var(--nook-text-muted)] py-2">
-                          No matching registered members found.
-                        </p>
-                      ) : (
-                        discoverableMembers.slice(0, 12).map((u) => (
-                          <div
-                            key={u.uid}
-                            className="rounded-xl p-2.5 bg-[var(--nook-surface-muted)] flex items-center justify-between gap-2"
+                            <MessageSquarePlus className="w-3.5 h-3.5" />
+                            Chat
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setBusyFriendId(friend.uid);
+                              try {
+                                await onRemoveFriend(friend);
+                              } finally {
+                                setBusyFriendId(null);
+                              }
+                            }}
+                            className="px-2 py-1.5 rounded-xl border border-[var(--nook-border)] text-xs text-[var(--nook-text-muted)] hover:text-red-500 cursor-pointer disabled:opacity-50"
                           >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <Avatar
-                                name={u.guestName}
-                                themeIndex={u.themeIndex}
-                                photoDataUrl={u.photoDataUrl}
-                                size="xs"
-                              />
-                              <span className="text-xs font-semibold truncate">{u.guestName}</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => void onSendFriendRequest(u)}
-                              className="px-2.5 py-1 rounded-lg bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                            >
-                              <UserPlus className="w-3 h-3" />
-                              Add
-                            </button>
-                          </div>
-                        ))
-                      )}
+                            Remove
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              onBlockUser({ uid: friend.uid, guestName: friend.guestName })
+                            }
+                            className="w-8 h-8 rounded-xl border border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-300 flex items-center justify-center hover:bg-red-500/15 cursor-pointer disabled:opacity-50"
+                            title={`Block ${friend.guestName}`}
+                            aria-label={`Block ${friend.guestName}`}
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </section>
+
+              {sentFriends.length > 0 ? (
+                <section className="space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[var(--nook-text-muted)]">
+                    Sent requests ({sentFriends.length})
+                  </p>
+                  {sentFriends.map((req) => (
+                    <div
+                      key={req.id}
+                      className="rounded-2xl p-3 bg-[var(--nook-surface-muted)] flex items-center justify-between gap-2 opacity-80"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Avatar
+                          name={req.toName}
+                          themeIndex={req.toThemeIndex}
+                          photoDataUrl={req.toPhoto}
+                          size="sm"
+                        />
+                        <span className="text-sm font-medium truncate">{req.toName}</span>
+                      </div>
+                      <span className="text-[11px] text-[var(--nook-text-muted)]">Pending</span>
                     </div>
-                  </section>
-                </>
-              )}
+                  ))}
+                </section>
+              ) : null}
+
+              <section className="space-y-2 pt-2 border-t border-[var(--nook-border)]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[var(--nook-text-muted)]">
+                  Find Members
+                </p>
+                <input
+                  type="text"
+                  value={friendSearch}
+                  onChange={(e) => setFriendSearch(e.target.value)}
+                  placeholder="Search by Guest Name…"
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+                />
+                <div className="space-y-1.5 max-h-40 overflow-y-auto nook-scroll">
+                  {discoverableMembers.length === 0 ? (
+                    <p className="text-xs text-[var(--nook-text-muted)] py-2">
+                      No matching members found.
+                    </p>
+                  ) : (
+                    discoverableMembers.slice(0, 12).map((u) => (
+                      <div
+                        key={u.uid}
+                        className="rounded-xl p-2.5 bg-[var(--nook-surface-muted)] flex items-center justify-between gap-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSelectPerson({
+                              uid: u.uid,
+                              guestName: u.guestName,
+                              themeIndex: u.themeIndex,
+                              photoDataUrl: u.photoDataUrl,
+                              isRegistered: u.isRegistered,
+                            })
+                          }
+                          className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
+                          title={`View ${u.guestName}'s profile`}
+                        >
+                          <Avatar
+                            name={u.guestName}
+                            themeIndex={u.themeIndex}
+                            photoDataUrl={u.photoDataUrl}
+                            size="xs"
+                          />
+                          <span className="text-xs font-semibold truncate group-hover:underline">
+                            {u.guestName}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onSendFriendRequest(u)}
+                          className="px-2.5 py-1 rounded-lg bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <UserPlus className="w-3 h-3" />
+                          Add
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
             </div>
           )}
 

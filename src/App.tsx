@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  GoogleAuthProvider,
   User,
   deleteUser,
   linkWithPopup,
   onAuthStateChanged,
   reauthenticateWithPopup,
   signInAnonymously,
+  signInWithCredential,
   signInWithPopup,
   signOut,
 } from 'firebase/auth';
@@ -26,7 +28,12 @@ import {
 } from 'firebase/firestore';
 import { Plus, X } from 'lucide-react';
 import { CreateRoomModal } from './components/CreateRoomModal';
-import { DirectChatView, DirectInboxModal } from './components/DirectChatViews';
+import {
+  DirectChatView,
+  DirectInboxModal,
+  FriendSummary,
+  FriendsChatsList,
+} from './components/DirectChatViews';
 import { ComplianceAgreementModal, LegalCenterModal } from './components/LegalModals';
 import {
   ConfirmDialog,
@@ -83,6 +90,12 @@ function makeExpires24h(): Timestamp {
   return Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000);
 }
 
+function getMessageSortTime(msg: ChatMessage): number {
+  if (msg.createdAt?.toMillis) return msg.createdAt.toMillis();
+  const match = /^msg_(\d+)_/.exec(msg.id);
+  return match ? Number(match[1]) : Date.now();
+}
+
 export default function App() {
   // Appearance & Welcome Identity State
   const [themeIndex, setThemeIndex] = useState<number>(() => {
@@ -99,6 +112,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<PublicProfile | null>(null);
+  const [accountEmail, setAccountEmail] = useState<string>('');
   const [needsMandatoryCompliance, setNeedsMandatoryCompliance] = useState(false);
   const [authLoading, setAuthLoading] = useState<'guest' | 'google' | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -153,6 +167,8 @@ export default function App() {
   const [directMessages, setDirectMessages] = useState<ChatMessage[]>([]);
   const [activeDirectCall, setActiveDirectCall] = useState<DirectCall | null>(null);
   const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
+  const [directChatsLoaded, setDirectChatsLoaded] = useState(false);
+  const [friendRequestsLoaded, setFriendRequestsLoaded] = useState(false);
   const [publicProfiles, setPublicProfiles] = useState<PublicProfile[]>([]);
   const [reports, setReports] = useState<ContentReport[]>([]);
 
@@ -221,6 +237,9 @@ export default function App() {
       setFirebaseUser(user);
       if (!user) {
         setProfile(null);
+        setAccountEmail('');
+        setDirectChatsLoaded(false);
+        setFriendRequestsLoaded(false);
         setNeedsMandatoryCompliance(false);
         setActiveView({ kind: 'hub' });
         setAuthReady(true);
@@ -243,6 +262,8 @@ export default function App() {
             guestName: safeName,
             themeIndex: themeIndexRef.current,
             photoDataUrl: welcomePhotoRef.current || '',
+            statusText: '',
+            friendCount: 0,
             isRegistered: isReg,
             isPublic: true,
             isOnline: true,
@@ -279,10 +300,13 @@ export default function App() {
 
         setProfile(loadedProfile);
 
-        // Compliance Check
+        // Compliance Check & Private Email Load (PII strictly isolated in owner-only private/account)
         const privRef = doc(db, 'users', user.uid, 'private', 'account');
         const privSnap = await getDoc(privRef);
         const privData = privSnap.exists() ? (privSnap.data() as PrivateAccount) : null;
+        const resolvedEmail = (privData?.email !== undefined ? privData.email : user.email) || '';
+        setAccountEmail(resolvedEmail);
+
         if (privData?.policyVersion === POLICY_VERSION) {
           setNeedsMandatoryCompliance(false);
         } else if (justConsentedOnWelcomeRef.current || consentCheckedRef.current) {
@@ -290,6 +314,7 @@ export default function App() {
             uid: user.uid,
             policyVersion: POLICY_VERSION,
             policyAcceptedAt: serverTimestamp(),
+            email: resolvedEmail,
             updatedAt: serverTimestamp(),
           });
           justConsentedOnWelcomeRef.current = false;
@@ -387,6 +412,7 @@ export default function App() {
             (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0)
         );
         setDirectChats(list);
+        setDirectChatsLoaded(true);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'directChats')
     );
@@ -398,17 +424,15 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'publicProfiles')
     );
 
-    // Friends (only if registered)
-    let unsubFriends: (() => void) | undefined;
-    if (profile.isRegistered) {
-      unsubFriends = onSnapshot(
-        query(collection(db, 'friendRequests'), where('participants', 'array-contains', uid)),
-        (snap) => setFriendRequests(snap.docs.map((d) => d.data() as FriendRequest)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests')
-      );
-    } else {
-      setFriendRequests([]);
-    }
+    // Friends (all signed-in users)
+    const unsubFriends = onSnapshot(
+      query(collection(db, 'friendRequests'), where('participants', 'array-contains', uid)),
+      (snap) => {
+        setFriendRequests(snap.docs.map((d) => d.data() as FriendRequest));
+        setFriendRequestsLoaded(true);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests')
+    );
 
     // Reports (if Global Admin -> all; else rooms where user is host)
     const reportsQuery = isGlobalAdmin
@@ -435,10 +459,10 @@ export default function App() {
       unsubStickers();
       unsubDirect();
       unsubProfiles();
-      unsubFriends?.();
+      unsubFriends();
       unsubReports();
     };
-  }, [firebaseUser, profile?.uid, profile?.isRegistered, isGlobalAdmin]);
+  }, [firebaseUser, profile?.uid, isGlobalAdmin]);
 
   // 3. Per-Room Message & Member Listeners (computes live unread & typing across rooms without setting presence!)
   useEffect(() => {
@@ -455,11 +479,10 @@ export default function App() {
           msgQ,
           (snap) => {
             const list = snap.docs.map((d) => d.data() as ChatMessage);
-            list.sort(
-              (a, b) =>
-                (a.createdAt?.toMillis?.() || Date.now()) -
-                (b.createdAt?.toMillis?.() || Date.now())
-            );
+            list.sort((a, b) => {
+              const diff = getMessageSortTime(a) - getMessageSortTime(b);
+              return diff !== 0 ? diff : a.id.localeCompare(b.id);
+            });
             setRoomMessagesMap((prev) => ({ ...prev, [room.id]: list }));
           },
           () => {}
@@ -539,11 +562,16 @@ export default function App() {
       return next;
     });
 
-    // Listen to room mutes (host/admin sees all; regular guest queries their own mute)
+    // Listen to room mutes (admin sees all; room host filters by roomHostUid; regular guest queries their own mute)
     const enteredRoom = rooms.find((r) => r.id === enteredRoomId);
-    const canSeeAllMutes = isGlobalAdmin || enteredRoom?.hostUid === uid;
-    const muteQ = canSeeAllMutes
+    const muteQ = isGlobalAdmin
       ? query(collection(db, 'rooms', enteredRoomId, 'mutes'), where('roomId', '==', enteredRoomId))
+      : enteredRoom?.hostUid === uid
+      ? query(
+          collection(db, 'rooms', enteredRoomId, 'mutes'),
+          where('roomId', '==', enteredRoomId),
+          where('roomHostUid', '==', uid)
+        )
       : query(
           collection(db, 'rooms', enteredRoomId, 'mutes'),
           where('roomId', '==', enteredRoomId),
@@ -605,31 +633,46 @@ export default function App() {
     });
   }, [enteredRoomId, roomMessagesMap, firebaseUser, profile, blockedUids]);
 
-  // 5. Active Direct Chat Messages & Calls Listener
+  // 5. Active Direct Chat Messages & Calls Listener (Real-time WhatsApp-smooth sync)
   const enteredDirectChatId = activeView.kind === 'direct' ? activeView.chatId : null;
   useEffect(() => {
-    if (!firebaseUser || !enteredDirectChatId) {
+    const uid = firebaseUser?.uid;
+    if (!uid || !enteredDirectChatId) {
       setDirectMessages([]);
       setActiveDirectCall(null);
       return;
     }
 
+    // Persist local + server read cursor when entering 1-to-1 chat
+    const enteredNow = Date.now();
+    setReadCursors((prev) => {
+      const next = { ...prev, [enteredDirectChatId]: enteredNow };
+      void setDoc(doc(db, 'users', uid, 'private', 'readCursors'), {
+        uid,
+        cursors: next,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+      return next;
+    });
+
+    // Query matches firestore.rules allow list (`request.auth.uid in existing().participants`) with zero composite index needed
     const qMsgs = query(
       collection(db, 'directChats', enteredDirectChatId, 'messages'),
-      where('containerId', '==', enteredDirectChatId)
+      where('participants', 'array-contains', uid)
     );
     const unsubMsgs = onSnapshot(
       qMsgs,
       (snap) => {
         const list = snap.docs.map((d) => d.data() as ChatMessage);
-        list.sort(
-          (a, b) =>
-            (a.createdAt?.toMillis?.() || Date.now()) -
-            (b.createdAt?.toMillis?.() || Date.now())
-        );
+        list.sort((a, b) => {
+          const diff = getMessageSortTime(a) - getMessageSortTime(b);
+          return diff !== 0 ? diff : a.id.localeCompare(b.id);
+        });
         setDirectMessages(list);
       },
-      () => {}
+      (err) => {
+        console.error('Direct chat messages listener error:', err);
+      }
     );
 
     const qCalls = query(
@@ -644,14 +687,51 @@ export default function App() {
           .find((c) => c.status === 'ringing' || c.status === 'connected');
         setActiveDirectCall(active || null);
       },
-      () => {}
+      (err) => {
+        console.error('Direct chat calls listener error:', err);
+      }
     );
 
     return () => {
       unsubMsgs();
       unsubCalls();
     };
-  }, [firebaseUser, enteredDirectChatId]);
+  }, [firebaseUser?.uid, enteredDirectChatId]);
+
+  // Mark 1-to-1 direct messages seen & advance readCursor in real time
+  useEffect(() => {
+    if (!firebaseUser || !profile || !enteredDirectChatId) return;
+    if (directMessages.length === 0) return;
+
+    const uid = firebaseUser.uid;
+    const now = Date.now();
+    setReadCursors((prev) => {
+      if ((prev[enteredDirectChatId] || 0) >= now - 1000) return prev;
+      const next = { ...prev, [enteredDirectChatId]: now };
+      void setDoc(doc(db, 'users', uid, 'private', 'readCursors'), {
+        uid,
+        cursors: next,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+      return next;
+    });
+
+    const unseen = directMessages
+      .filter(
+        (m) =>
+          m.senderUid !== uid &&
+          !blockedUids.has(m.senderUid) &&
+          !(m.seenBy && m.seenBy[uid])
+      )
+      .slice(-8);
+
+    unseen.forEach((m) => {
+      void updateDoc(doc(db, 'directChats', enteredDirectChatId, 'messages', m.id), {
+        [`seenBy.${uid}`]: profile.guestName,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    });
+  }, [enteredDirectChatId, directMessages, firebaseUser, profile, blockedUids]);
 
   // Computed Room Lists, Unread Counts & Typing Indicators
   const featuredRooms = useMemo(() => {
@@ -755,20 +835,43 @@ export default function App() {
 
   const handleUpgradeWithGoogle = async () => {
     if (!firebaseUser || !profile) return;
+    if (profile.isRegistered) {
+      showToast('Your account is already registered.');
+      return;
+    }
+    const previousAnonUid = firebaseUser.isAnonymous ? firebaseUser.uid : null;
     try {
       const cred = await linkWithPopup(firebaseUser, googleProvider);
+      // Force-refresh ID token so Firestore rules immediately see email_verified & Google sign-in provider
+      await cred.user.getIdToken(true);
       await updateDoc(doc(db, 'publicProfiles', cred.user.uid), {
         isRegistered: true,
         updatedAt: serverTimestamp(),
       });
+      const nextEmail = accountEmail || cred.user.email || '';
+      if (nextEmail) {
+        await updateDoc(doc(db, 'users', cred.user.uid, 'private', 'account'), {
+          email: nextEmail,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+        setAccountEmail(nextEmail);
+      }
       setProfile((prev) => (prev ? { ...prev, isRegistered: true } : prev));
-      showToast('Account upgraded with Google! Friends unlocked.');
+      showToast('Account registered with Google! One-time registration complete.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('credential-already-in-use')) {
-        const cred = await signInWithPopup(auth, googleProvider);
-        setProfile((prev) => (prev ? { ...prev, isRegistered: true } : prev));
-        showToast(`Signed in as ${cred.user.displayName || 'Google member'}.`);
+        // Account is already registered once — clean up temporary anonymous profile and sign into existing account
+        if (previousAnonUid) {
+          await deleteDoc(doc(db, 'publicProfiles', previousAnonUid)).catch(() => {});
+        }
+        const pendingCred = GoogleAuthProvider.credentialFromError(err as never);
+        if (pendingCred) {
+          await signInWithCredential(auth, pendingCred);
+        } else {
+          await signInWithPopup(auth, googleProvider);
+        }
+        showToast('This Google account is already registered. Signed in to your existing account.');
       } else {
         throw err;
       }
@@ -892,17 +995,28 @@ export default function App() {
           : 'Sent a sticker');
 
       if (targetKind === 'room') {
-        await updateDoc(doc(db, 'rooms', containerId), {
+        void updateDoc(doc(db, 'rooms', containerId), {
           lastMessageAt: serverTimestamp(),
           lastMessagePreview: previewText,
           updatedAt: serverTimestamp(),
-        });
+        }).catch(() => {});
       } else {
-        await updateDoc(doc(db, 'directChats', containerId), {
+        // Advance own read cursor slightly ahead so own sent message never flags unread
+        const cursorTs = Date.now() + 3000;
+        setReadCursors((prev) => {
+          const next = { ...prev, [containerId]: cursorTs };
+          void setDoc(doc(db, 'users', firebaseUser.uid, 'private', 'readCursors'), {
+            uid: firebaseUser.uid,
+            cursors: next,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+          return next;
+        });
+        void updateDoc(doc(db, 'directChats', containerId), {
           lastMessageText: previewText,
           lastMessageAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        }).catch(() => {});
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `${colPath}/${msgId}`);
@@ -961,7 +1075,78 @@ export default function App() {
     }
   };
 
-  // Direct Chat Mutual Consent Flow
+  // Ensure an active 1-to-1 Direct Chat exists between accepted Friends
+  const ensureActiveDirectChatForFriend = async (target: {
+    uid: string;
+    guestName: string;
+    themeIndex: number;
+    photoDataUrl?: string;
+  }): Promise<string | null> => {
+    if (!firebaseUser || !profile || target.uid === firebaseUser.uid) return null;
+    const chatId = pairId(firebaseUser.uid, target.uid);
+    const liveTarget = publicProfiles.find((p) => p.uid === target.uid);
+    const targetName = liveTarget?.guestName || target.guestName;
+    const targetTheme = liveTarget?.themeIndex ?? target.themeIndex;
+    const targetPhoto = liveTarget?.photoDataUrl ?? target.photoDataUrl ?? '';
+
+    const chatRef = doc(db, 'directChats', chatId);
+    const snap = await getDoc(chatRef);
+    if (snap.exists()) {
+      const existing = snap.data() as DirectChat;
+      if (existing.status !== 'active') {
+        await updateDoc(chatRef, {
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+        setDirectChats((prev) =>
+          prev.some((c) => c.id === chatId)
+            ? prev.map((c) => (c.id === chatId ? { ...c, status: 'active' } : c))
+            : [{ ...existing, status: 'active' }, ...prev]
+        );
+      }
+      return chatId;
+    }
+
+    const participants = [firebaseUser.uid, target.uid].sort();
+    const newChat: DirectChat = {
+      id: chatId,
+      participants,
+      requesterUid: firebaseUser.uid,
+      recipientUid: target.uid,
+      requesterName: profile.guestName,
+      recipientName: targetName,
+      requesterThemeIndex: profile.themeIndex,
+      recipientThemeIndex: targetTheme,
+      requesterPhoto: profile.photoDataUrl || '',
+      recipientPhoto: targetPhoto,
+      status: 'active',
+    };
+    await setDoc(chatRef, {
+      ...newChat,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    setDirectChats((prev) => (prev.some((c) => c.id === chatId) ? prev : [newChat, ...prev]));
+    return chatId;
+  };
+
+  const handleOpenDirectChatWithFriend = async (target: {
+    uid: string;
+    guestName: string;
+    themeIndex: number;
+    photoDataUrl?: string;
+  }) => {
+    try {
+      const chatId = await ensureActiveDirectChatForFriend(target);
+      if (chatId) {
+        navigateToView({ kind: 'direct', chatId });
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not open 1-to-1 chat.');
+    }
+  };
+
+  // Direct Chat Mutual Consent Flow (Instant if already Friends!)
   const handleRequestDirectChat = async (target: {
     uid: string;
     guestName: string;
@@ -970,6 +1155,16 @@ export default function App() {
   }) => {
     if (!firebaseUser || !profile || target.uid === firebaseUser.uid) return;
     const chatId = pairId(firebaseUser.uid, target.uid);
+
+    // If already accepted Friends, immediately open/activate their 1-to-1 chat!
+    const isAcceptedFriend = friendRequests.some(
+      (f) => f.id === chatId && f.status === 'accepted'
+    );
+    if (isAcceptedFriend) {
+      await handleOpenDirectChatWithFriend(target);
+      return;
+    }
+
     const existing = directChats.find((c) => c.id === chatId);
     if (existing) {
       if (existing.status === 'active') {
@@ -998,6 +1193,10 @@ export default function App() {
           navigateToView({ kind: 'direct', chatId });
           return;
         }
+        if (d.status === 'pending') {
+          showToast('Private chat request is already pending.');
+          return;
+        }
       }
       await setDoc(doc(db, 'directChats', chatId), {
         id: chatId,
@@ -1020,7 +1219,137 @@ export default function App() {
     }
   };
 
-  // Friends Actions (Registered only)
+  // Accept 1-to-1 Chat Request -> immediately activates chat AND adds both users as Friends
+  const handleAcceptDirectChatRequest = async (chat: DirectChat) => {
+    if (!firebaseUser || !profile) return;
+    const isReq = chat.requesterUid === firebaseUser.uid;
+    const otherUid = isReq ? chat.recipientUid : chat.requesterUid;
+    const liveOther = profilesByUid.get(otherUid);
+    const otherName = liveOther?.guestName || (isReq ? chat.recipientName : chat.requesterName);
+
+    try {
+      await updateDoc(doc(db, 'directChats', chat.id), {
+        status: 'active',
+        updatedAt: serverTimestamp(),
+      });
+      setDirectChats((prev) =>
+        prev.map((c) => (c.id === chat.id ? { ...c, status: 'active' } : c))
+      );
+
+      // Automatically record accepted friendship in friendRequests so both users appear in Friend List
+      const reqRef = doc(db, 'friendRequests', chat.id);
+      try {
+        const existingSnap = await getDoc(reqRef);
+        if (existingSnap.exists()) {
+          const existingData = existingSnap.data() as FriendRequest;
+          if (existingData.status !== 'accepted') {
+            await updateDoc(reqRef, {
+              status: 'accepted',
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } else {
+          await setDoc(reqRef, {
+            id: chat.id,
+            participants: chat.participants,
+            fromUid: chat.requesterUid,
+            toUid: chat.recipientUid,
+            fromName: chat.requesterName,
+            toName: chat.recipientName,
+            fromThemeIndex: chat.requesterThemeIndex,
+            toThemeIndex: chat.recipientThemeIndex,
+            fromPhoto: chat.requesterPhoto || '',
+            toPhoto: chat.recipientPhoto || '',
+            status: 'accepted',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        setFriendRequests((prev) =>
+          prev.some((f) => f.id === chat.id)
+            ? prev.map((f) => (f.id === chat.id ? { ...f, status: 'accepted' } : f))
+            : [
+                {
+                  id: chat.id,
+                  participants: chat.participants,
+                  fromUid: chat.requesterUid,
+                  toUid: chat.recipientUid,
+                  fromName: chat.requesterName,
+                  toName: chat.recipientName,
+                  fromThemeIndex: chat.requesterThemeIndex,
+                  toThemeIndex: chat.recipientThemeIndex,
+                  fromPhoto: chat.requesterPhoto || '',
+                  toPhoto: chat.recipientPhoto || '',
+                  status: 'accepted',
+                },
+                ...prev,
+              ]
+        );
+      } catch {
+        // Active direct chat already adds them to the unified friends list even if sync is retried later
+      }
+
+      setInboxOpen(false);
+      navigateToView({ kind: 'direct', chatId: chat.id });
+      showToast(`${otherName} accepted & added to your Friends list!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not accept chat request.');
+    }
+  };
+
+  // Remove Friend (removes both friendship record and 1-to-1 chat link)
+  const handleRemoveFriend = async (friend: FriendSummary) => {
+    if (!firebaseUser) return;
+    const id = pairId(firebaseUser.uid, friend.uid);
+    await Promise.all([
+      deleteDoc(doc(db, 'friendRequests', id)).catch(() => {}),
+      deleteDoc(doc(db, 'directChats', id)).catch(() => {}),
+    ]);
+    setFriendRequests((prev) => prev.filter((f) => f.id !== id));
+    setDirectChats((prev) => prev.filter((c) => c.id !== id));
+    if (activeView.kind === 'direct' && activeView.chatId === id) {
+      setActiveView({ kind: 'hub' });
+    }
+    showToast(`Removed ${friend.guestName} from Friends.`);
+  };
+
+  // Accept Friend Request -> immediately adds to Friend List & activates 1-to-1 chat
+  const handleAcceptFriendRequest = async (req: FriendRequest) => {
+    if (!firebaseUser || !profile) return;
+    try {
+      await updateDoc(doc(db, 'friendRequests', req.id), {
+        status: 'accepted',
+        updatedAt: serverTimestamp(),
+      });
+      // Optimistically reflect accepted friendship immediately in local Friend List
+      setFriendRequests((prev) =>
+        prev.some((f) => f.id === req.id)
+          ? prev.map((f) => (f.id === req.id ? { ...f, status: 'accepted' } : f))
+          : [{ ...req, status: 'accepted' }, ...prev]
+      );
+
+      const friendUid = req.fromUid === firebaseUser.uid ? req.toUid : req.fromUid;
+      const friendName = req.fromUid === firebaseUser.uid ? req.toName : req.fromName;
+      const friendTheme =
+        req.fromUid === firebaseUser.uid ? req.toThemeIndex : req.fromThemeIndex;
+      const friendPhoto = req.fromUid === firebaseUser.uid ? req.toPhoto : req.fromPhoto;
+
+      // Immediately activate their 1-to-1 chat so they can message right away
+      await ensureActiveDirectChatForFriend({
+        uid: friendUid,
+        guestName: friendName,
+        themeIndex: friendTheme,
+        photoDataUrl: friendPhoto,
+      }).catch(() => {});
+
+      showToast(`${friendName} added to your Friends list! You can now chat 1-to-1.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not accept friend request.');
+      throw err;
+    }
+  };
+
+  // Friends Actions (All signed-in users)
   const handleFriendAction = async (target: {
     uid: string;
     guestName: string;
@@ -1028,49 +1357,61 @@ export default function App() {
     photoDataUrl?: string;
     isRegistered: boolean;
   }) => {
-    if (!firebaseUser || !profile) return;
-    if (!profile.isRegistered) {
-      setProfileModalState({ open: true, tab: 'friends' });
-      return;
-    }
-    if (!target.isRegistered) {
-      showToast('Only Registered Google accounts can be added as Friends.');
-      return;
-    }
+    if (!firebaseUser || !profile || target.uid === firebaseUser.uid) return;
 
     const reqId = pairId(firebaseUser.uid, target.uid);
-    const existing = friendRequests.find((f) => f.id === reqId);
-    if (existing) {
-      if (existing.status === 'pending' && existing.toUid === firebaseUser.uid) {
-        await updateDoc(doc(db, 'friendRequests', reqId), {
-          status: 'accepted',
-          updatedAt: serverTimestamp(),
-        });
-        showToast(`You and ${target.guestName} are now Friends!`);
-      } else if (existing.status === 'accepted') {
-        showToast(`You are already Friends with ${target.guestName}.`);
-      } else {
-        showToast('Friend request already sent.');
-      }
+    if (directChats.some((c) => c.id === reqId && c.status === 'active')) {
+      showToast(`You are already Friends with ${target.guestName}.`);
       return;
     }
 
-    await setDoc(doc(db, 'friendRequests', reqId), {
-      id: reqId,
-      participants: [firebaseUser.uid, target.uid].sort(),
-      fromUid: firebaseUser.uid,
-      toUid: target.uid,
-      fromName: profile.guestName,
-      toName: target.guestName,
-      fromThemeIndex: profile.themeIndex,
-      toThemeIndex: target.themeIndex,
-      fromPhoto: profile.photoDataUrl || '',
-      toPhoto: target.photoDataUrl || '',
-      status: 'pending',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    showToast(`Friend request sent to ${target.guestName}.`);
+    try {
+      let existing = friendRequests.find((f) => f.id === reqId);
+      if (!existing) {
+        const snap = await getDoc(doc(db, 'friendRequests', reqId));
+        if (snap.exists()) {
+          existing = snap.data() as FriendRequest;
+        }
+      }
+      if (existing) {
+        if (existing.status === 'pending' && existing.toUid === firebaseUser.uid) {
+          await handleAcceptFriendRequest(existing);
+        } else if (existing.status === 'accepted') {
+          showToast(`You are already Friends with ${target.guestName}.`);
+        } else {
+          showToast('Friend request already sent.');
+        }
+        return;
+      }
+
+      // If the other person already sent a pending 1-to-1 chat request, accepting adds them as a Friend right away
+      const incomingDirect = directChats.find(
+        (c) => c.id === reqId && c.status === 'pending' && c.recipientUid === firebaseUser.uid
+      );
+      if (incomingDirect) {
+        await handleAcceptDirectChatRequest(incomingDirect);
+        return;
+      }
+
+      await setDoc(doc(db, 'friendRequests', reqId), {
+        id: reqId,
+        participants: [firebaseUser.uid, target.uid].sort(),
+        fromUid: firebaseUser.uid,
+        toUid: target.uid,
+        fromName: profile.guestName,
+        toName: target.guestName,
+        fromThemeIndex: profile.themeIndex,
+        toThemeIndex: target.themeIndex,
+        fromPhoto: profile.photoDataUrl || '',
+        toPhoto: target.photoDataUrl || '',
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast(`Friend request sent to ${target.guestName}.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update friend request.');
+    }
   };
 
   // Block / Unblock
@@ -1196,7 +1537,95 @@ export default function App() {
     }
   };
 
-  // Derived Inbox / Moderation Counts
+  // Derived Inbox / Friends / Moderation Counts
+  const profilesByUid = useMemo(
+    () => new Map(publicProfiles.map((p) => [p.uid, p])),
+    [publicProfiles]
+  );
+
+  // Unified Friends List: merges every accepted Friend Request AND every accepted/active 1-to-1 Chat Request
+  const friendsList = useMemo<FriendSummary[]>(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return [];
+    const byUid = new Map<string, FriendSummary>();
+
+    friendRequests
+      .filter((f) => f.status === 'accepted')
+      .forEach((req) => {
+        const isFrom = req.fromUid === uid;
+        const friendUid = isFrom ? req.toUid : req.fromUid;
+        if (!friendUid || friendUid === uid || blockedUids.has(friendUid)) return;
+        const liveProf = profilesByUid.get(friendUid);
+        byUid.set(friendUid, {
+          requestId: req.id,
+          uid: friendUid,
+          guestName: liveProf?.guestName || (isFrom ? req.toName : req.fromName),
+          themeIndex: liveProf?.themeIndex ?? (isFrom ? req.toThemeIndex : req.fromThemeIndex),
+          photoDataUrl: liveProf?.photoDataUrl ?? (isFrom ? req.toPhoto : req.fromPhoto),
+          isOnline: Boolean(liveProf?.isOnline),
+        });
+      });
+
+    directChats
+      .filter((c) => c.status === 'active')
+      .forEach((chat) => {
+        const isReq = chat.requesterUid === uid;
+        const friendUid = isReq ? chat.recipientUid : chat.requesterUid;
+        if (!friendUid || friendUid === uid || blockedUids.has(friendUid) || byUid.has(friendUid)) {
+          return;
+        }
+        const liveProf = profilesByUid.get(friendUid);
+        byUid.set(friendUid, {
+          requestId: chat.id,
+          uid: friendUid,
+          guestName: liveProf?.guestName || (isReq ? chat.recipientName : chat.requesterName),
+          themeIndex:
+            liveProf?.themeIndex ?? (isReq ? chat.recipientThemeIndex : chat.requesterThemeIndex),
+          photoDataUrl: liveProf?.photoDataUrl ?? (isReq ? chat.recipientPhoto : chat.requesterPhoto),
+          isOnline: Boolean(liveProf?.isOnline),
+        });
+      });
+
+    return Array.from(byUid.values()).sort(
+      (a, b) => Number(b.isOnline) - Number(a.isOnline) || a.guestName.localeCompare(b.guestName)
+    );
+  }, [friendRequests, directChats, firebaseUser?.uid, profilesByUid, blockedUids]);
+
+  // Keep public friendCount synced on the user's own PublicProfile (only the count is public, never the list)
+  useEffect(() => {
+    if (!firebaseUser || !profile || !directChatsLoaded || !friendRequestsLoaded) return;
+    const count = friendsList.length;
+    if (profile.friendCount === count) return;
+    setProfile((prev) => (prev ? { ...prev, friendCount: count } : prev));
+    void updateDoc(doc(db, 'publicProfiles', firebaseUser.uid), {
+      friendCount: count,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  }, [firebaseUser, profile?.uid, profile?.friendCount, directChatsLoaded, friendRequestsLoaded, friendsList.length]);
+
+  const activeDirectChats = useMemo(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return [];
+    return directChats.filter((c) => {
+      if (c.status !== 'active') return false;
+      const otherUid = c.participants.find((id) => id !== uid);
+      return Boolean(otherUid && !blockedUids.has(otherUid));
+    });
+  }, [directChats, firebaseUser?.uid, blockedUids]);
+
+  const unreadDirectIds = useMemo(() => {
+    const ids = new Set<string>();
+    activeDirectChats.forEach((c) => {
+      if (enteredDirectChatId === c.id) return;
+      const lastMsgMs = c.lastMessageAt?.toMillis?.() || 0;
+      const cursor = readCursors[c.id] || 0;
+      if (lastMsgMs > cursor) {
+        ids.add(c.id);
+      }
+    });
+    return ids;
+  }, [activeDirectChats, enteredDirectChatId, readCursors]);
+
   const pendingDirectCount = useMemo(
     () =>
       directChats.filter(
@@ -1211,10 +1640,12 @@ export default function App() {
   const pendingFriendCount = useMemo(
     () =>
       friendRequests.filter(
-        (f) => f.status === 'pending' && f.toUid === firebaseUser?.uid
+        (f) => f.status === 'pending' && f.toUid === firebaseUser?.uid && !blockedUids.has(f.fromUid)
       ).length,
-    [friendRequests, firebaseUser?.uid]
+    [friendRequests, firebaseUser?.uid, blockedUids]
   );
+
+  const inboxBadgeCount = pendingDirectCount + pendingFriendCount + unreadDirectIds.size;
 
   const openReportCount = useMemo(
     () => reports.filter((r) => r.status === 'open').length,
@@ -1294,9 +1725,20 @@ export default function App() {
   const activeMuteForRoom =
     activeRoom && activeRoomMutes.find((m) => m.uid === firebaseUser.uid) || null;
 
+  const activeDirectOtherUid = activeDirectChat
+    ? activeDirectChat.requesterUid === firebaseUser.uid
+      ? activeDirectChat.recipientUid
+      : activeDirectChat.requesterUid
+    : null;
+  const activeDirectOtherProfile = activeDirectOtherUid
+    ? profilesByUid.get(activeDirectOtherUid) || null
+    : null;
+
   // Helper for Person Modal statuses
   const getDirectStatusForPerson = (uid: string): 'none' | 'pending' | 'active' | 'declined' => {
     const id = pairId(firebaseUser.uid, uid);
+    const isFriend = friendRequests.some((f) => f.id === id && f.status === 'accepted');
+    if (isFriend) return 'active';
     const found = directChats.find((c) => c.id === id);
     return found ? found.status : 'none';
   };
@@ -1305,6 +1747,9 @@ export default function App() {
     uid: string
   ): 'none' | 'pending_sent' | 'pending_received' | 'friends' => {
     const id = pairId(firebaseUser.uid, uid);
+    if (directChats.some((c) => c.id === id && c.status === 'active')) {
+      return 'friends';
+    }
     const found = friendRequests.find((f) => f.id === id);
     if (!found) return 'none';
     if (found.status === 'accepted') return 'friends';
@@ -1314,11 +1759,28 @@ export default function App() {
     return 'none';
   };
 
+  const enrichedSelectedPerson = selectedPerson
+    ? (() => {
+        const live = profilesByUid.get(selectedPerson.uid);
+        const alreadyFriends = getFriendStatusForPerson(selectedPerson.uid) === 'friends';
+        const rawCount = typeof live?.friendCount === 'number' ? live.friendCount : 0;
+        return {
+          ...selectedPerson,
+          guestName: live?.guestName || selectedPerson.guestName,
+          themeIndex: live?.themeIndex ?? selectedPerson.themeIndex,
+          photoDataUrl: live?.photoDataUrl ?? selectedPerson.photoDataUrl,
+          isRegistered: live?.isRegistered ?? selectedPerson.isRegistered,
+          statusText: live?.statusText || '',
+          friendCount: alreadyFriends ? Math.max(rawCount, 1) : rawCount,
+        };
+      })()
+    : null;
+
   return (
     <div className="h-dvh w-full flex flex-col bg-[var(--nook-bg)] text-[var(--nook-text)] overflow-hidden">
       <HubTopBar
         profile={profile}
-        pendingDirectCount={pendingDirectCount}
+        pendingDirectCount={inboxBadgeCount}
         pendingFriendCount={pendingFriendCount}
         openReportCount={openReportCount}
         showModerationButton={isGlobalAdmin || isAnyRoomHost}
@@ -1330,7 +1792,7 @@ export default function App() {
       />
 
       <div className="flex-1 flex min-h-0">
-        {/* Desktop Left Rooms Sidebar (collapsible for full-width chat/video like WhatsApp) */}
+        {/* Desktop Left Rooms & Friends Sidebar (collapsible for full-width chat/video like WhatsApp) */}
         {!sidebarCollapsed || activeView.kind === 'hub' ? (
           <aside className="hidden lg:flex w-72 xl:w-80 shrink-0 border-r border-[var(--nook-border)] bg-[var(--nook-surface)] flex-col min-h-0">
             <div className="p-3.5 border-b border-[var(--nook-border)] flex items-center justify-between gap-2">
@@ -1350,7 +1812,22 @@ export default function App() {
                 Create
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto nook-scroll p-3">
+            <div className="flex-1 overflow-y-auto nook-scroll p-3 space-y-5">
+              <FriendsChatsList
+                compact
+                currentUid={firebaseUser.uid}
+                activeDirectChatId={activeDirectChat?.id || null}
+                friends={friendsList}
+                activeChats={activeDirectChats}
+                unreadDirectIds={unreadDirectIds}
+                profilesByUid={profilesByUid}
+                pendingFriendCount={pendingFriendCount}
+                pendingDirectCount={pendingDirectCount}
+                onOpenChat={(chat) => navigateToView({ kind: 'direct', chatId: chat.id })}
+                onOpenFriendChat={handleOpenDirectChatWithFriend}
+                onOpenInbox={() => setInboxOpen(true)}
+                onOpenFriendsTab={() => setProfileModalState({ open: true, tab: 'friends' })}
+              />
               <RoomsDirectoryList
                 compact
                 featuredRooms={featuredRooms}
@@ -1443,6 +1920,7 @@ export default function App() {
             <DirectChatView
               chat={activeDirectChat}
               profile={profile}
+              otherProfile={activeDirectOtherProfile}
               messages={directMessages}
               activeCall={activeDirectCall}
               blockedUids={blockedUids}
@@ -1450,6 +1928,7 @@ export default function App() {
               sidebarCollapsed={sidebarCollapsed}
               onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
               onBackToRooms={() => navigateToView({ kind: 'hub' })}
+              onSelectPerson={(p) => setSelectedPerson(p)}
               onBlockUser={(p) =>
                 setBlockConfirmTarget({
                   uid: p.uid,
@@ -1510,6 +1989,22 @@ export default function App() {
               isAdmin={isGlobalAdmin}
               unreadByRoom={unreadByRoom}
               typingByRoom={typingByRoom}
+              friendsSection={
+                <FriendsChatsList
+                  currentUid={firebaseUser.uid}
+                  activeDirectChatId={activeDirectChat?.id || null}
+                  friends={friendsList}
+                  activeChats={activeDirectChats}
+                  unreadDirectIds={unreadDirectIds}
+                  profilesByUid={profilesByUid}
+                  pendingFriendCount={pendingFriendCount}
+                  pendingDirectCount={pendingDirectCount}
+                  onOpenChat={(chat) => navigateToView({ kind: 'direct', chatId: chat.id })}
+                  onOpenFriendChat={handleOpenDirectChatWithFriend}
+                  onOpenInbox={() => setInboxOpen(true)}
+                  onOpenFriendsTab={() => setProfileModalState({ open: true, tab: 'friends' })}
+                />
+              }
               onSelectRoom={(room) => navigateToView({ kind: 'room', roomId: room.id })}
               onOpenCreateRoom={() => setCreateRoomOpen(true)}
               onDeleteRoom={(room) => setDeleteRoomTarget(room)}
@@ -1518,7 +2013,7 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Rooms Drawer */}
+      {/* Mobile Rooms & Friends Drawer */}
       {roomsDrawerOpen ? (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
@@ -1527,7 +2022,7 @@ export default function App() {
           />
           <div className="relative w-80 max-w-[85vw] h-full bg-[var(--nook-surface)] border-r border-[var(--nook-border)] flex flex-col shadow-2xl">
             <div className="p-4 border-b border-[var(--nook-border)] flex items-center justify-between">
-              <span className="font-display font-bold text-base">Rooms</span>
+              <span className="font-display font-bold text-base">Rooms &amp; Friends</span>
               <button
                 type="button"
                 onClick={() => setRoomsDrawerOpen(false)}
@@ -1536,7 +2031,34 @@ export default function App() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto nook-scroll p-3">
+            <div className="flex-1 overflow-y-auto nook-scroll p-3 space-y-5">
+              <FriendsChatsList
+                compact
+                currentUid={firebaseUser.uid}
+                activeDirectChatId={activeDirectChat?.id || null}
+                friends={friendsList}
+                activeChats={activeDirectChats}
+                unreadDirectIds={unreadDirectIds}
+                profilesByUid={profilesByUid}
+                pendingFriendCount={pendingFriendCount}
+                pendingDirectCount={pendingDirectCount}
+                onOpenChat={(chat) => {
+                  setRoomsDrawerOpen(false);
+                  navigateToView({ kind: 'direct', chatId: chat.id });
+                }}
+                onOpenFriendChat={async (friend) => {
+                  setRoomsDrawerOpen(false);
+                  await handleOpenDirectChatWithFriend(friend);
+                }}
+                onOpenInbox={() => {
+                  setRoomsDrawerOpen(false);
+                  setInboxOpen(true);
+                }}
+                onOpenFriendsTab={() => {
+                  setRoomsDrawerOpen(false);
+                  setProfileModalState({ open: true, tab: 'friends' });
+                }}
+              />
               <RoomsDirectoryList
                 compact
                 featuredRooms={featuredRooms}
@@ -1572,21 +2094,18 @@ export default function App() {
         onCreateRoom={handleCreateRoom}
       />
 
-      {/* Direct Chats Inbox Modal */}
+      {/* Direct Chats & Friends Inbox Modal */}
       <DirectInboxModal
         isOpen={inboxOpen}
         currentUid={firebaseUser.uid}
         chats={directChats}
+        friendRequests={friendRequests}
+        friends={friendsList}
+        unreadDirectIds={unreadDirectIds}
+        profilesByUid={profilesByUid}
         blockedUids={blockedUids}
         onClose={() => setInboxOpen(false)}
-        onAcceptRequest={async (chat) => {
-          await updateDoc(doc(db, 'directChats', chat.id), {
-            status: 'active',
-            updatedAt: serverTimestamp(),
-          });
-          setInboxOpen(false);
-          navigateToView({ kind: 'direct', chatId: chat.id });
-        }}
+        onAcceptRequest={handleAcceptDirectChatRequest}
         onDeclineRequest={async (chat) => {
           await updateDoc(doc(db, 'directChats', chat.id), {
             status: 'declined',
@@ -1594,7 +2113,14 @@ export default function App() {
           });
           showToast('Request declined. Sender cannot re-request.');
         }}
+        onAcceptFriendRequest={handleAcceptFriendRequest}
+        onDeclineFriendRequest={async (req) => {
+          await deleteDoc(doc(db, 'friendRequests', req.id));
+          showToast('Friend request declined.');
+        }}
+        onOpenFriendChat={handleOpenDirectChatWithFriend}
         onOpenChat={(chat) => navigateToView({ kind: 'direct', chatId: chat.id })}
+        onSelectPerson={(p) => setSelectedPerson(p)}
       />
 
       {/* Profile Modal */}
@@ -1602,9 +2128,11 @@ export default function App() {
         isOpen={profileModalState.open}
         initialTab={profileModalState.tab}
         profile={profile}
-        userEmail={firebaseUser.email}
+        accountEmail={accountEmail}
+        googleEmail={firebaseUser.email}
         blockedUsers={blockedUsers}
         friendRequests={friendRequests}
+        friends={friendsList}
         registeredDirectory={publicProfiles}
         onClose={() => {
           setPreviewThemeIndex(null);
@@ -1612,12 +2140,33 @@ export default function App() {
         }}
         onPreviewTheme={(idx) => setPreviewThemeIndex(idx)}
         onSaveProfile={async (updates) => {
+          const safeStatus = profile.isRegistered ? updates.statusText.trim().slice(0, 80) : '';
           await updateDoc(doc(db, 'publicProfiles', firebaseUser.uid), {
             guestName: updates.guestName,
             themeIndex: updates.themeIndex,
             photoDataUrl: updates.photoDataUrl,
+            statusText: safeStatus,
             updatedAt: serverTimestamp(),
           });
+
+          // Persist private email strictly in owner-only /users/{uid}/private/account
+          const privRef = doc(db, 'users', firebaseUser.uid, 'private', 'account');
+          try {
+            await updateDoc(privRef, {
+              email: updates.email,
+              updatedAt: serverTimestamp(),
+            });
+          } catch {
+            await setDoc(privRef, {
+              uid: firebaseUser.uid,
+              policyVersion: POLICY_VERSION,
+              policyAcceptedAt: serverTimestamp(),
+              email: updates.email,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          setAccountEmail(updates.email);
+
           setThemeIndex(updates.themeIndex);
           setPreviewThemeIndex(null);
           setProfile((prev) =>
@@ -1627,6 +2176,7 @@ export default function App() {
                   guestName: updates.guestName,
                   themeIndex: updates.themeIndex,
                   photoDataUrl: updates.photoDataUrl,
+                  statusText: safeStatus,
                 }
               : prev
           );
@@ -1638,21 +2188,43 @@ export default function App() {
               updatedAt: serverTimestamp(),
             }).catch(() => {});
           }
+          // Sync updated Guest Name & profile photo across active 1-to-1 chats
+          const activeChats = directChats.filter((c) => c.status === 'active');
+          for (const chat of activeChats) {
+            const isReq = chat.requesterUid === firebaseUser.uid;
+            await updateDoc(doc(db, 'directChats', chat.id), {
+              ...(isReq
+                ? {
+                    requesterName: updates.guestName,
+                    requesterThemeIndex: updates.themeIndex,
+                    requesterPhoto: updates.photoDataUrl,
+                  }
+                : {
+                    recipientName: updates.guestName,
+                    recipientThemeIndex: updates.themeIndex,
+                    recipientPhoto: updates.photoDataUrl,
+                  }),
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
           showToast('Profile updated.');
         }}
         onUpgradeWithGoogle={handleUpgradeWithGoogle}
-        onAcceptFriend={async (req) => {
-          await updateDoc(doc(db, 'friendRequests', req.id), {
-            status: 'accepted',
-            updatedAt: serverTimestamp(),
-          });
-          showToast(`You and ${req.fromName} are now Friends!`);
-        }}
+        onAcceptFriend={handleAcceptFriendRequest}
         onDeclineOrRemoveFriend={async (req) => {
           await deleteDoc(doc(db, 'friendRequests', req.id));
         }}
+        onRemoveFriend={handleRemoveFriend}
         onSendFriendRequest={(target) => handleFriendAction(target)}
-        onOpenDirectChatFromFriend={handleRequestDirectChat}
+        onOpenDirectChatFromFriend={handleOpenDirectChatWithFriend}
+        onSelectPerson={(p) => setSelectedPerson(p)}
+        onBlockUser={(p) =>
+          setBlockConfirmTarget({
+            uid: p.uid,
+            guestName: p.guestName,
+            isBlocked: blockedUids.has(p.uid),
+          })
+        }
         onUnblockUser={async (blockedUid) => {
           await deleteDoc(doc(db, 'users', firebaseUser.uid, 'blocked', blockedUid));
           showToast('User unblocked.');
@@ -1706,9 +2278,9 @@ export default function App() {
         }}
       />
 
-      {/* Person Dialog */}
+      {/* Member Profile Dialog */}
       <PersonActionModal
-        person={selectedPerson}
+        person={enrichedSelectedPerson}
         currentUserIsRegistered={profile.isRegistered}
         isBlocked={selectedPerson ? blockedUids.has(selectedPerson.uid) : false}
         directStatus={selectedPerson ? getDirectStatusForPerson(selectedPerson.uid) : 'none'}
@@ -1716,6 +2288,16 @@ export default function App() {
         onClose={() => setSelectedPerson(null)}
         onRequestDirectChat={handleRequestDirectChat}
         onFriendAction={handleFriendAction}
+        onRemoveFriend={async (p) =>
+          handleRemoveFriend({
+            requestId: pairId(firebaseUser.uid, p.uid),
+            uid: p.uid,
+            guestName: p.guestName,
+            themeIndex: p.themeIndex,
+            photoDataUrl: p.photoDataUrl,
+            isOnline: false,
+          })
+        }
         onUpgradeGoogle={() => setProfileModalState({ open: true, tab: 'profile' })}
         onToggleBlock={(p) =>
           setBlockConfirmTarget({
@@ -1783,12 +2365,15 @@ export default function App() {
         mandatory={true}
         onOpenLegal={() => setLegalModalOpen(true)}
         onAccept={async () => {
+          const initialEmail = accountEmail || firebaseUser.email || '';
           await setDoc(doc(db, 'users', firebaseUser.uid, 'private', 'account'), {
             uid: firebaseUser.uid,
             policyVersion: POLICY_VERSION,
             policyAcceptedAt: serverTimestamp(),
+            email: initialEmail,
             updatedAt: serverTimestamp(),
           });
+          setAccountEmail(initialEmail);
           setNeedsMandatoryCompliance(false);
         }}
       />

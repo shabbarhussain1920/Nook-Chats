@@ -11,6 +11,8 @@ export interface PublicProfile {
   guestName: string;
   themeIndex: number;
   photoDataUrl?: string;
+  statusText?: string;
+  friendCount?: number;
   isRegistered: boolean;
   isPublic: boolean;
   isOnline: boolean;
@@ -23,6 +25,7 @@ export interface PrivateAccount {
   uid: string;
   policyVersion: string;
   policyAcceptedAt?: Timestamp;
+  email?: string;
   updatedAt?: Timestamp;
 }
 

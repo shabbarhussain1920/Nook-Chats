@@ -5,7 +5,7 @@ import {
   Flag,
   MessageSquarePlus,
   Shield,
-  UserCheck,
+  UserMinus,
   UserPlus,
   Users,
   Video,
@@ -151,7 +151,7 @@ export const ParticipantsModal: React.FC<ParticipantsModalProps> = ({
 };
 
 /* ========================
- * Person Action Dialog
+ * Member Profile Dialog (Pic, Username, One-Liner Status & Friend Count Only)
  * ======================== */
 interface PersonDialogProps {
   person: {
@@ -160,6 +160,8 @@ interface PersonDialogProps {
     themeIndex: number;
     photoDataUrl?: string;
     isRegistered: boolean;
+    statusText?: string;
+    friendCount?: number;
   } | null;
   currentUserIsRegistered: boolean;
   isBlocked: boolean;
@@ -168,20 +170,20 @@ interface PersonDialogProps {
   onClose: () => void;
   onRequestDirectChat: (person: NonNullable<PersonDialogProps['person']>) => Promise<void>;
   onFriendAction: (person: NonNullable<PersonDialogProps['person']>) => Promise<void>;
+  onRemoveFriend: (person: NonNullable<PersonDialogProps['person']>) => Promise<void>;
   onUpgradeGoogle: () => void;
   onToggleBlock: (person: NonNullable<PersonDialogProps['person']>) => void;
 }
 
 export const PersonActionModal: React.FC<PersonDialogProps> = ({
   person,
-  currentUserIsRegistered,
   isBlocked,
   directStatus,
   friendStatus,
   onClose,
   onRequestDirectChat,
   onFriendAction,
-  onUpgradeGoogle,
+  onRemoveFriend,
   onToggleBlock,
 }) => {
   const [busy, setBusy] = useState(false);
@@ -189,23 +191,33 @@ export const PersonActionModal: React.FC<PersonDialogProps> = ({
 
   if (!person) return null;
 
+  const friendCount = typeof person.friendCount === 'number' && person.friendCount >= 0 ? person.friendCount : 0;
+  const trimmedStatus = person.isRegistered ? (person.statusText || '').trim() : '';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
-      <div className="w-full max-w-sm rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--nook-border)]">
-          <h3 className="font-display font-bold text-base">Participant</h3>
+    <div
+      className="fixed inset-0 z-[55] flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-sm rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--nook-border)]">
+          <h3 className="font-display font-bold text-base">Profile</h3>
           <button
             type="button"
             onClick={onClose}
             className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer"
-            aria-label="Close"
+            aria-label="Close profile"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-5 space-y-4">
-          <div className="flex items-center gap-3.5">
+          {/* Focused Public Profile Card: Pic, Username, Registered One-Liner Status & Friend Count Only */}
+          <div className="flex flex-col items-center text-center space-y-2.5">
             <button
               type="button"
               onClick={() => setPhotoViewerOpen(true)}
@@ -217,32 +229,38 @@ export const PersonActionModal: React.FC<PersonDialogProps> = ({
                 name={person.guestName}
                 themeIndex={person.themeIndex}
                 photoDataUrl={person.photoDataUrl}
-                size="lg"
+                size="xl"
               />
               {person.photoDataUrl ? (
-                <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xs flex items-center justify-center text-[var(--nook-primary)] group-hover:scale-110 transition-transform">
+                <span className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xs flex items-center justify-center text-[var(--nook-primary)] group-hover:scale-110 transition-transform">
                   <ZoomIn className="w-3.5 h-3.5" />
                 </span>
               ) : null}
             </button>
-            <div className="min-w-0">
+
+            <div className="space-y-1 max-w-full px-2">
               <p className="font-display font-bold text-lg truncate">{person.guestName}</p>
-              <p className="text-xs text-[var(--nook-text-muted)]">
-                {person.isRegistered ? 'Registered Google Member' : 'Guest Member'}
-              </p>
-              {person.photoDataUrl ? (
-                <button
-                  type="button"
-                  onClick={() => setPhotoViewerOpen(true)}
-                  className="mt-0.5 text-[11px] font-semibold text-[var(--nook-primary)] hover:underline cursor-pointer"
+              {person.isRegistered ? (
+                <p
+                  className={`text-xs leading-snug break-words ${
+                    trimmedStatus
+                      ? 'text-[var(--nook-text)]'
+                      : 'text-[var(--nook-text-muted)] italic'
+                  }`}
                 >
-                  Tap photo to view
-                </button>
+                  {trimmedStatus || 'No status set yet'}
+                </p>
               ) : null}
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold text-[var(--nook-text-muted)]">
+              <Users className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
+              <span className="font-mono-tabular text-[var(--nook-text)]">{friendCount}</span>
+              <span>{friendCount === 1 ? 'Friend' : 'Friends'}</span>
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2 pt-1 border-t border-[var(--nook-border)]">
             <button
               type="button"
               disabled={busy || directStatus === 'declined' || directStatus === 'pending' || isBlocked}
@@ -267,11 +285,43 @@ export const PersonActionModal: React.FC<PersonDialogProps> = ({
                 : 'Request 1-to-1 Private Chat'}
             </button>
 
-            {currentUserIsRegistered ? (
-              person.isRegistered ? (
+            {friendStatus === 'friends' ? (
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  disabled={busy || friendStatus === 'pending_sent' || friendStatus === 'friends'}
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await onRemoveFriend(person);
+                      onClose();
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="h-10 px-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold flex items-center justify-center gap-1.5 hover:border-red-500/40 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-50 cursor-pointer"
+                >
+                  <UserMinus className="w-4 h-4 shrink-0" />
+                  <span>Remove Friend</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    onClose();
+                    onToggleBlock(person);
+                  }}
+                  className="h-10 px-3 rounded-xl border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-red-500/15 disabled:opacity-50 cursor-pointer"
+                >
+                  <Ban className="w-4 h-4 shrink-0" />
+                  <span>{isBlocked ? 'Unblock' : 'Block Friend'}</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={busy || friendStatus === 'pending_sent' || isBlocked}
                   onClick={async () => {
                     setBusy(true);
                     try {
@@ -283,12 +333,7 @@ export const PersonActionModal: React.FC<PersonDialogProps> = ({
                   }}
                   className="w-full h-10 px-4 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                 >
-                  {friendStatus === 'friends' ? (
-                    <>
-                      <UserCheck className="w-4 h-4 text-emerald-600" />
-                      Friends
-                    </>
-                  ) : friendStatus === 'pending_received' ? (
+                  {friendStatus === 'pending_received' ? (
                     <>
                       <CheckCircle2 className="w-4 h-4 text-[var(--nook-primary)]" />
                       Accept Friend Request
@@ -305,36 +350,20 @@ export const PersonActionModal: React.FC<PersonDialogProps> = ({
                     </>
                   )}
                 </button>
-              ) : (
-                <div className="rounded-xl p-2.5 bg-[var(--nook-surface-muted)] text-[11px] text-[var(--nook-text-muted)] text-center">
-                  Friends are available when both participants use Registered Google accounts.
-                </div>
-              )
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onUpgradeGoogle();
-                }}
-                className="w-full h-10 px-4 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold flex items-center justify-center gap-2 hover:opacity-85 cursor-pointer"
-              >
-                <UserPlus className="w-4 h-4 text-[var(--nook-primary)]" />
-                Upgrade with Google to unlock Friends
-              </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onToggleBlock(person);
-              }}
-              className="w-full h-10 px-4 rounded-xl border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-red-500/15 cursor-pointer"
-            >
-              <Ban className="w-4 h-4" />
-              {isBlocked ? 'Unblock User' : 'Block User'}
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onToggleBlock(person);
+                  }}
+                  className="w-full h-10 px-4 rounded-xl border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-red-500/15 cursor-pointer"
+                >
+                  <Ban className="w-4 h-4" />
+                  {isBlocked ? 'Unblock User' : 'Block User'}
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

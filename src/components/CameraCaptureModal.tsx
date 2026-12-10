@@ -1,45 +1,29 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Circle, RotateCcw, Square, Video, X } from 'lucide-react';
+import { Camera, RotateCcw, X } from 'lucide-react';
 import { compressImageFile } from '../utils/media';
 
 interface CameraCaptureModalProps {
   isOpen: boolean;
-  mode: 'photo' | 'video';
+  mode?: 'photo';
   title?: string;
   onClose: () => void;
   onCapturePhoto?: (dataUrl: string) => void;
-  onCaptureVideo?: (dataUrl: string, durationSec: number) => void;
 }
 
 export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
   isOpen,
-  mode,
   title,
   onClose,
   onCapturePhoto,
-  onCaptureVideo,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<BlobPart[]>([]);
-  const timerRef = useRef<number | null>(null);
 
   const [error, setError] = useState<string | null>(null);
-  const [recording, setRecording] = useState(false);
-  const [seconds, setSeconds] = useState(0);
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
-  const [previewDuration, setPreviewDuration] = useState(1);
   const [busy, setBusy] = useState(false);
 
   const stopStream = () => {
-    if (timerRef.current) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      recorderRef.current.stop();
-    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -49,15 +33,13 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
   const startCamera = async () => {
     setError(null);
     setPreviewDataUrl(null);
-    setSeconds(0);
-    setRecording(false);
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Camera access is not supported in this browser.');
       }
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-        audio: mode === 'video',
+        audio: false,
       });
       streamRef.current = stream;
       if (videoRef.current) {
@@ -67,7 +49,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       setError(
         err instanceof Error
           ? err.message
-          : 'Could not access camera or microphone. Please check browser permissions.'
+          : 'Could not access camera. Please check browser permissions.'
       );
     }
   };
@@ -82,7 +64,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       stopStream();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, mode]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -110,80 +92,10 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
     }
   };
 
-  const handleStartVideo = () => {
-    if (!streamRef.current) return;
-    setError(null);
-    chunksRef.current = [];
-    const mimeCandidates = ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
-    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-    try {
-      const recorder = new MediaRecorder(streamRef.current, {
-        ...(mimeType ? { mimeType } : {}),
-        videoBitsPerSecond: 260000,
-        audioBitsPerSecond: 48000,
-      });
-      recorderRef.current = recorder;
-      const startedAt = Date.now();
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          chunksRef.current.push(ev.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        if (timerRef.current) {
-          window.clearInterval(timerRef.current);
-          timerRef.current = null;
-        }
-        setRecording(false);
-        const elapsed = Math.max(1, Math.min(10, Math.round((Date.now() - startedAt) / 1000)));
-        setPreviewDuration(elapsed);
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'video/webm' });
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = String(reader.result);
-          if (result.length > 720000) {
-            setError('Recorded clip exceeded size limit. Try recording a shorter 3–6 second clip.');
-            return;
-          }
-          setPreviewDataUrl(result);
-        };
-        reader.readAsDataURL(blob);
-      };
-
-      recorder.start(250);
-      setRecording(true);
-      setSeconds(0);
-      timerRef.current = window.setInterval(() => {
-        setSeconds((prev) => {
-          const next = prev + 1;
-          if (next >= 10) {
-            if (recorderRef.current && recorderRef.current.state === 'recording') {
-              recorderRef.current.stop();
-            }
-          }
-          return next;
-        });
-      }, 1000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start video recording.');
-    }
-  };
-
-  const handleStopVideo = () => {
-    if (recorderRef.current && recorderRef.current.state === 'recording') {
-      recorderRef.current.stop();
-    }
-  };
-
   const handleConfirm = () => {
     if (!previewDataUrl) return;
-    if (mode === 'photo' && onCapturePhoto) {
+    if (onCapturePhoto) {
       onCapturePhoto(previewDataUrl);
-      onClose();
-    } else if (mode === 'video' && onCaptureVideo) {
-      onCaptureVideo(previewDataUrl, previewDuration);
       onClose();
     }
   };
@@ -193,9 +105,9 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       <div className="w-full max-w-md rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--nook-border)]">
           <div className="flex items-center gap-2">
-            {mode === 'photo' ? <Camera className="w-4 h-4 text-[var(--nook-primary)]" /> : <Video className="w-4 h-4 text-[var(--nook-primary)]" />}
+            <Camera className="w-4 h-4 text-[var(--nook-primary)]" />
             <h3 className="font-display font-bold text-base">
-              {title || (mode === 'photo' ? 'Take a Photo' : 'Record 10s Video Clip')}
+              {title || 'Take a Photo'}
             </h3>
           </div>
           <button
@@ -224,21 +136,10 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
 
           <div className="relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-black/90 flex items-center justify-center">
             {previewDataUrl ? (
-              mode === 'photo' ? (
-                <img src={previewDataUrl} alt="Captured preview" className="w-full h-full object-cover" />
-              ) : (
-                <video src={previewDataUrl} controls autoPlay loop className="w-full h-full object-cover" />
-              )
+              <img src={previewDataUrl} alt="Captured preview" className="w-full h-full object-cover" />
             ) : (
               <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover scale-x-[-1]" />
             )}
-
-            {recording ? (
-              <div className="absolute top-3 left-3 flex items-center gap-2 px-3 py-1 rounded-full bg-red-600 text-white text-xs font-mono-tabular font-semibold">
-                <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                <span>{String(seconds).padStart(2, '0')}s / 10s</span>
-              </div>
-            ) : null}
           </div>
 
           <div className="flex items-center justify-center gap-3">
@@ -260,10 +161,10 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
                   onClick={handleConfirm}
                   className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-sm font-semibold hover:opacity-95 cursor-pointer"
                 >
-                  Use {mode === 'photo' ? 'Photo' : 'Video'}
+                  Use Photo
                 </button>
               </>
-            ) : mode === 'photo' ? (
+            ) : (
               <button
                 type="button"
                 disabled={busy || Boolean(error)}
@@ -272,25 +173,6 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
               >
                 <Camera className="w-4 h-4" />
                 Snap Photo
-              </button>
-            ) : recording ? (
-              <button
-                type="button"
-                onClick={handleStopVideo}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-red-600 text-white text-sm font-semibold hover:bg-red-700 cursor-pointer"
-              >
-                <Square className="w-4 h-4 fill-current" />
-                Stop Recording ({10 - seconds}s left)
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={Boolean(error)}
-                onClick={handleStartVideo}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-sm font-semibold hover:opacity-95 disabled:opacity-50 cursor-pointer"
-              >
-                <Circle className="w-4 h-4 fill-current" />
-                Record up to 10s
               </button>
             )}
           </div>

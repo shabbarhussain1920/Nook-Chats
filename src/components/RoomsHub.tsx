@@ -117,6 +117,7 @@ interface RoomsLandingPaneProps {
   isAdmin: boolean;
   unreadByRoom: Record<string, number>;
   typingByRoom: Record<string, string[]>;
+  friendsSection?: React.ReactNode;
   onSelectRoom: (room: Room) => void;
   onOpenCreateRoom: () => void;
   onDeleteRoom: (room: Room) => void;
@@ -129,6 +130,7 @@ export const RoomsLandingPane: React.FC<RoomsLandingPaneProps> = ({
   isAdmin,
   unreadByRoom,
   typingByRoom,
+  friendsSection,
   onSelectRoom,
   onOpenCreateRoom,
   onDeleteRoom,
@@ -147,7 +149,7 @@ export const RoomsLandingPane: React.FC<RoomsLandingPaneProps> = ({
               Welcome, {profile.guestName}
             </h1>
             <p className="text-sm text-[var(--nook-text-muted)]">
-              Select a room to join or create your own 24-hour space.
+              Select a room to join, chat 1-to-1 with friends, or create your own 24-hour space.
             </p>
           </div>
 
@@ -160,6 +162,8 @@ export const RoomsLandingPane: React.FC<RoomsLandingPaneProps> = ({
             Create room
           </button>
         </section>
+
+        {friendsSection}
 
         <RoomsDirectoryList
           featuredRooms={featuredRooms}
