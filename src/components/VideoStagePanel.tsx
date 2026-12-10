@@ -13,6 +13,7 @@ import {
   VideoOff,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   collection,
@@ -22,11 +23,14 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { RoomMember, VideoSignal } from '../types/nook';
+import { useSpeakingDetector } from '../utils/speaking';
 import { Avatar } from './Avatar';
+import { SpeakingMovingIcon, SpeakingWaveBars, VideoTileStatusOverlay } from './CallStatusOverlay';
 
 interface VideoStagePanelProps {
   roomId: string;
@@ -56,33 +60,73 @@ const ICE_CONFIG: RTCConfiguration = {
 
 type PeerConnStatus = 'connecting' | 'connected' | 'reconnecting' | 'failed';
 
+const StreamVideoPlayer: React.FC<{
+  stream: MediaStream;
+  mirrored?: boolean;
+  className?: string;
+}> = ({ stream, mirrored = false, className = '' }) => {
+  const ref = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    el.muted = true;
+    void el.play().catch(() => {});
+  }, [stream]);
+
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      playsInline
+      muted
+      className={`w-full h-full object-contain ${mirrored ? 'scale-x-[-1]' : ''} ${className}`}
+    />
+  );
+};
+
 const RemoteVideoTile: React.FC<{
   member: RoomMember;
   stream?: MediaStream;
   connStatus?: PeerConnStatus;
   speakerMuted: boolean;
   compact?: boolean;
+  onEnlarge: (uid: string) => void;
   onManualReconnect: (remoteUid: string) => void;
-}> = ({ member, stream, connStatus = 'connecting', speakerMuted, compact = false, onManualReconnect }) => {
+}> = ({
+  member,
+  stream,
+  connStatus = 'connecting',
+  speakerMuted,
+  compact = false,
+  onEnlarge,
+  onManualReconnect,
+}) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  const hasVideoTrack = Boolean(
+  const remoteMicMuted = Boolean(member.stageMicMuted);
+  const hasLiveVideoTrack = Boolean(
     stream && stream.getVideoTracks().some((t) => t.readyState === 'live')
   );
+  const remoteVideoOpen = hasLiveVideoTrack && !member.stageCamOff;
+  const remoteSpeaking = useSpeakingDetector(stream, remoteMicMuted);
 
-  // Bind video stream only when the MediaStream reference actually changes (prevents decoder stutter/freeze)
+  // Bind video stream only when the MediaStream reference or open state changes
   useEffect(() => {
     const videoEl = videoRef.current;
-    if (!videoEl || !stream || !hasVideoTrack) return;
+    if (!videoEl || !stream || !remoteVideoOpen) return;
     if (videoEl.srcObject !== stream) {
       videoEl.srcObject = stream;
     }
     videoEl.muted = true; // Route audio exclusively via <audio> so toggling video/layout never drops sound
     void videoEl.play().catch(() => {});
-  }, [stream, hasVideoTrack]);
+  }, [stream, remoteVideoOpen]);
 
-  // Bind audio stream independently so voice stays 100% uninterrupted regardless of video track state
+  // Bind audio stream independently so voice stays 100% uninterrupted regardless of video/enlarge state
   useEffect(() => {
     const audioEl = audioRef.current;
     if (!audioEl || !stream) return;
@@ -93,26 +137,41 @@ const RemoteVideoTile: React.FC<{
     void audioEl.play().catch(() => {});
   }, [stream]);
 
-  // Update speaker mute without resetting srcObject
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.muted = speakerMuted;
     }
   }, [speakerMuted]);
 
+  const speakingActive = remoteSpeaking && !remoteMicMuted;
+
   return (
     <div
-      className={`relative rounded-2xl overflow-hidden bg-neutral-900 border border-[var(--nook-border)] flex items-center justify-center ${
+      role="button"
+      tabIndex={0}
+      onClick={() => onEnlarge(member.uid)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onEnlarge(member.uid);
+        }
+      }}
+      title={`Click to enlarge ${member.guestName}'s window`}
+      className={`relative rounded-2xl overflow-hidden bg-neutral-950 border flex items-center justify-center cursor-pointer transition-all group ${
+        speakingActive
+          ? 'border-emerald-400 ring-2 ring-emerald-400/80 shadow-[0_0_20px_rgba(16,185,129,0.32)]'
+          : 'border-[var(--nook-border)] hover:border-white/30'
+      } ${
         compact
-          ? 'w-40 sm:w-48 h-24 sm:h-28 shrink-0'
-          : 'aspect-video w-full min-h-[160px] lg:min-h-[200px]'
+          ? 'w-36 sm:w-44 h-24 sm:h-28 shrink-0'
+          : 'aspect-video w-full'
       }`}
     >
       {stream ? (
         <audio ref={audioRef} autoPlay playsInline muted={speakerMuted} className="hidden" />
       ) : null}
 
-      {stream && hasVideoTrack ? (
+      {stream && remoteVideoOpen ? (
         <video
           ref={videoRef}
           autoPlay
@@ -121,20 +180,47 @@ const RemoteVideoTile: React.FC<{
           className="w-full h-full object-cover"
         />
       ) : (
-        <div className="flex flex-col items-center gap-1.5 text-white/85 px-2 text-center">
-          <Avatar
-            name={member.guestName}
-            themeIndex={member.themeIndex}
-            photoDataUrl={member.photoDataUrl}
-            size={compact ? 'sm' : 'lg'}
-          />
+        <div className="flex flex-col items-center gap-2 text-white/85 px-3 text-center">
+          <div className="relative">
+            <div
+              className={`rounded-full transition-all ${
+                speakingActive
+                  ? 'ring-4 ring-emerald-400/80 shadow-[0_0_18px_rgba(16,185,129,0.55)]'
+                  : ''
+              }`}
+            >
+              <Avatar
+                name={member.guestName}
+                themeIndex={member.themeIndex}
+                photoDataUrl={member.photoDataUrl}
+                size={compact ? 'sm' : 'lg'}
+              />
+            </div>
+            {speakingActive ? (
+              <span className="absolute -bottom-1 -right-1">
+                <SpeakingMovingIcon size={compact ? 'sm' : 'md'} />
+              </span>
+            ) : null}
+          </div>
           {!compact ? (
-            <span className="text-xs font-medium inline-flex items-center gap-1 text-white/75">
+            <span className="text-xs font-medium inline-flex items-center gap-1.5 text-white/75">
               {stream ? (
-                <>
-                  <Phone className="w-3 h-3 text-emerald-400" />
-                  Voice only
-                </>
+                remoteMicMuted ? (
+                  <>
+                    <MicOff className="w-3.5 h-3.5 text-red-400" />
+                    Muted · Camera closed
+                  </>
+                ) : speakingActive ? (
+                  <>
+                    <SpeakingWaveBars />
+                    <span className="text-emerald-300">Speaking · Voice only</span>
+                  </>
+                ) : (
+                  <>
+                    <VideoOff className="w-3.5 h-3.5 text-white/60" />
+                    Camera closed · Voice only
+                  </>
+                )
               ) : connStatus === 'reconnecting' ? (
                 'Reconnecting…'
               ) : connStatus === 'failed' ? (
@@ -148,10 +234,13 @@ const RemoteVideoTile: React.FC<{
       )}
 
       {connStatus === 'reconnecting' || connStatus === 'failed' ? (
-        <div className="absolute top-2 right-2 flex items-center gap-1">
+        <div className="absolute top-2 left-2 z-20 flex items-center gap-1">
           <button
             type="button"
-            onClick={() => onManualReconnect(member.uid)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onManualReconnect(member.uid);
+            }}
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/90 text-neutral-950 text-[10px] font-bold cursor-pointer hover:bg-amber-400"
             title="Reconnect peer video/audio"
           >
@@ -161,9 +250,14 @@ const RemoteVideoTile: React.FC<{
         </div>
       ) : null}
 
-      <div className="absolute bottom-2 left-2 px-2.5 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium max-w-[85%] truncate">
-        {member.guestName}
-      </div>
+      <VideoTileStatusOverlay
+        name={member.guestName}
+        micMuted={remoteMicMuted}
+        isSpeaking={remoteSpeaking}
+        showVideoStatus={true}
+        videoOpen={remoteVideoOpen}
+        compact={compact}
+      />
     </div>
   );
 };
@@ -210,6 +304,7 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
   const sessionStartedMsRef = useRef<number>(Date.now());
   const makingOfferRef = useRef<Set<string>>(new Set());
 
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
   const [peerStatuses, setPeerStatuses] = useState<Record<string, PeerConnStatus>>({});
   const [micMuted, setMicMuted] = useState(false);
@@ -218,12 +313,40 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [streamReady, setStreamReady] = useState(false);
   const [mobileCompact, setMobileCompact] = useState(true);
+  const [enlargedUid, setEnlargedUid] = useState<string | null>(null);
 
   const visiblePeers = stageMembers.filter(
     (m) => m.uid !== currentUid && m.isOnline && m.inVideoStage && !blockedUids.has(m.uid)
   );
   const visiblePeerIdsKey = visiblePeers.map((p) => p.uid).sort().join(',');
   const totalParticipants = 1 + visiblePeers.length;
+
+  const localSpeaking = useSpeakingDetector(localStream, micMuted);
+  const localVideoOpen = Boolean(
+    localStream && localStream.getVideoTracks().some((t) => t.readyState === 'live') && !camOff && !mediaError
+  );
+
+  // Close enlarged spotlight on Escape key or if enlarged peer leaves the stage
+  useEffect(() => {
+    if (!enlargedUid) return;
+    if (enlargedUid !== currentUid && !visiblePeers.some((p) => p.uid === enlargedUid)) {
+      setEnlargedUid(null);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEnlargedUid(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [enlargedUid, currentUid, visiblePeers]);
+
+  const syncStageMediaFlags = (nextMicMuted: boolean, nextCamOff: boolean) => {
+    void updateDoc(doc(db, 'rooms', roomId, 'members', currentUid), {
+      stageMicMuted: nextMicMuted,
+      stageCamOff: nextCamOff,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  };
 
   // Keep mobile screen awake while in a live group call so OS sleep doesn't drop WebRTC sockets
   useEffect(() => {
@@ -355,7 +478,6 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
       const incomingStream = event.streams[0];
 
       if (incomingStream) {
-        // Reuse stable stream instance unless tracks actually changed
         const prevTracks = existingStream?.getTracks().map((t) => t.id).sort().join(',') || '';
         const nextTracks = incomingStream.getTracks().map((t) => t.id).sort().join(',');
         if (existingStream && prevTracks === nextTracks) return;
@@ -394,11 +516,9 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
           setPeerStatuses((prev) => ({ ...prev, [remoteUid]: 'connected' }));
           return;
         }
-        // Deterministic initiator triggers ICE restart to avoid offer glare
         if (currentUid < remoteUid) {
           void initiateOffer(remoteUid, curPc, true);
         }
-        // If still failing after 9 seconds, mark failed so user can retry or trigger fresh peer
         const fallbackTimer = window.setTimeout(() => {
           reconnectTimersRef.current.delete(remoteUid);
           const checkPc = peersRef.current.get(remoteUid);
@@ -458,13 +578,14 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
     const initLocalMedia = async () => {
       try {
         let stream: MediaStream;
+        let finalCamOff = !initialVideoEnabled;
         if (initialVideoEnabled) {
           try {
             stream = await navigator.mediaDevices.getUserMedia({
               video: {
                 facingMode: 'user',
                 width: { ideal: 640, max: 720 },
-                height: { ideal: 360, max: 480 },
+                height: { ideal: 480, max: 540 },
                 frameRate: { ideal: 24, max: 24 },
               },
               audio: {
@@ -473,12 +594,14 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
                 autoGainControl: true,
               },
             });
+            finalCamOff = stream.getVideoTracks().length === 0;
           } catch {
             try {
               stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+              finalCamOff = stream.getVideoTracks().length === 0;
             } catch {
               stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-              if (active) setCamOff(true);
+              finalCamOff = true;
             }
           }
         } else {
@@ -490,7 +613,7 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
             },
             video: false,
           });
-          if (active) setCamOff(true);
+          finalCamOff = true;
         }
 
         if (!active) {
@@ -498,11 +621,15 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
           return;
         }
         localStreamRef.current = stream;
-        if (localMobileVideoRef.current && stream.getVideoTracks().length > 0) {
+        setLocalStream(stream);
+        setCamOff(finalCamOff);
+        syncStageMediaFlags(false, finalCamOff);
+
+        if (localMobileVideoRef.current && stream.getVideoTracks().length > 0 && !finalCamOff) {
           localMobileVideoRef.current.srcObject = stream;
           void localMobileVideoRef.current.play().catch(() => {});
         }
-        if (localDesktopVideoRef.current && stream.getVideoTracks().length > 0) {
+        if (localDesktopVideoRef.current && stream.getVideoTracks().length > 0 && !finalCamOff) {
           localDesktopVideoRef.current.srcObject = stream;
           void localDesktopVideoRef.current.play().catch(() => {});
         }
@@ -519,6 +646,7 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
 
     return () => {
       active = false;
+      syncStageMediaFlags(false, false);
       reconnectTimersRef.current.forEach((t) => window.clearTimeout(t));
       reconnectTimersRef.current.clear();
       peersRef.current.forEach((pc) => pc.close());
@@ -530,7 +658,9 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
         localStreamRef.current.getTracks().forEach((t) => t.stop());
         localStreamRef.current = null;
       }
+      setLocalStream(null);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId, initialVideoEnabled]);
 
   useEffect(() => {
@@ -551,14 +681,12 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
     if (!streamReady) return;
     const activePeerIds = new Set(visiblePeers.map((p) => p.uid));
 
-    // Close & clean up peers who left the video stage or went offline
     Array.from(peersRef.current.keys()).forEach((remoteUid) => {
       if (!activePeerIds.has(remoteUid)) {
         closePeer(remoteUid);
       }
     });
 
-    // Initiate offers to newly joined peers (deterministic initiator avoids glare)
     visiblePeers.forEach((peer) => {
       if (currentUid < peer.uid && !peersRef.current.has(peer.uid)) {
         const pc = getOrCreatePeer(peer.uid);
@@ -588,7 +716,6 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
         handledSignalsRef.current.add(d.id);
         const sig = d.data() as VideoSignal;
 
-        // Clean up consumed signal doc in Firestore so old offers/ICE never pile up or replay
         const createdMs = sig.createdAt?.toMillis?.();
         if (createdMs && createdMs < sessionStartedMsRef.current - 15_000) {
           void deleteDoc(d.ref).catch(() => {});
@@ -610,10 +737,7 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
               const offerCollision =
                 makingOfferRef.current.has(sig.fromUid) || pc.signalingState !== 'stable';
               if (offerCollision) {
-                if (!isPolite) {
-                  // Impolite peer ignores colliding offer
-                  return;
-                }
+                if (!isPolite) return;
                 await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
               }
               await pc.setRemoteDescription(new RTCSessionDescription(parsed));
@@ -657,6 +781,7 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
       t.enabled = !next;
     });
     setMicMuted(next);
+    syncStageMediaFlags(next, camOff);
   };
 
   const toggleCam = async () => {
@@ -668,6 +793,7 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
         t.enabled = !next;
       });
       setCamOff(next);
+      syncStageMediaFlags(micMuted, next);
       return;
     }
 
@@ -678,7 +804,7 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
         video: {
           facingMode: 'user',
           width: { ideal: 640, max: 720 },
-          height: { ideal: 360, max: 480 },
+          height: { ideal: 480, max: 540 },
           frameRate: { ideal: 24, max: 24 },
         },
         audio: false,
@@ -686,7 +812,9 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
       const videoTrack = camStream.getVideoTracks()[0];
       if (!videoTrack) return;
       localStreamRef.current.addTrack(videoTrack);
+      setLocalStream(new MediaStream(localStreamRef.current.getTracks()));
       setCamOff(false);
+      syncStageMediaFlags(micMuted, false);
 
       peersRef.current.forEach((pc, remoteUid) => {
         pc.addTrack(videoTrack, localStreamRef.current!);
@@ -710,12 +838,40 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
       ? 'grid-cols-2 md:grid-cols-3'
       : 'grid-cols-2';
 
+  const localSpeakingActive = localSpeaking && !micMuted;
+
+  // Enlarged Spotlight Data
+  const enlargedPeer =
+    enlargedUid && enlargedUid !== currentUid
+      ? visiblePeers.find((p) => p.uid === enlargedUid) || null
+      : null;
+  const enlargedStream =
+    enlargedUid === currentUid
+      ? localStream
+      : enlargedPeer
+      ? remoteStreams[enlargedPeer.uid] || null
+      : null;
+  const enlargedMicMuted =
+    enlargedUid === currentUid ? micMuted : Boolean(enlargedPeer?.stageMicMuted);
+  const enlargedVideoOpen =
+    enlargedUid === currentUid
+      ? localVideoOpen
+      : Boolean(
+          enlargedStream &&
+            enlargedStream.getVideoTracks().some((t) => t.readyState === 'live') &&
+            !enlargedPeer?.stageCamOff
+        );
+  const enlargedSpeaking = useSpeakingDetector(
+    enlargedUid ? enlargedStream : null,
+    enlargedMicMuted
+  );
+
   return (
     <section
       className={`flex flex-col bg-[var(--nook-surface)] border-b lg:border-b-0 border-[var(--nook-border)] shrink-0 lg:shrink lg:h-full lg:min-h-0 ${
         expandedVideo
           ? 'w-full flex-1'
-          : 'w-full lg:w-[48%] xl:w-[54%] lg:border-r'
+          : 'w-full lg:w-[46%] xl:w-[50%] lg:border-r'
       }`}
     >
       {/* Stage Controls Header */}
@@ -825,29 +981,77 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
         </div>
       ) : null}
 
-      {/* Mobile Compact Horizontal Strip (keeps chat completely visible below!) */}
+      {/* Mobile Stage View (Compact chat-friendly strip by default; expandable grid + tap-to-enlarge) */}
       <div
         className={`lg:hidden p-2.5 ${
           mobileCompact
-            ? 'flex items-center gap-2.5 overflow-x-auto nook-scroll'
-            : 'grid grid-cols-2 gap-2.5 max-h-[44dvh] overflow-y-auto nook-scroll'
+            ? 'flex items-center gap-2 overflow-x-auto nook-scroll'
+            : 'grid grid-cols-2 gap-2 max-h-72 overflow-y-auto nook-scroll'
         }`}
       >
         <div
-          className={`relative rounded-2xl overflow-hidden bg-neutral-900 border border-[var(--nook-primary)] flex items-center justify-center ${
-            mobileCompact ? 'w-40 sm:w-48 h-24 sm:h-28 shrink-0' : 'aspect-video w-full'
+          role="button"
+          tabIndex={0}
+          onClick={() => setEnlargedUid(currentUid)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setEnlargedUid(currentUid);
+            }
+          }}
+          title="Tap to enlarge your video window"
+          className={`relative rounded-2xl overflow-hidden bg-neutral-950 border flex items-center justify-center cursor-pointer transition-all ${
+            localSpeakingActive
+              ? 'border-emerald-400 ring-2 ring-emerald-400/80 shadow-[0_0_20px_rgba(16,185,129,0.32)]'
+              : 'border-[var(--nook-primary)]'
+          } ${
+            mobileCompact
+              ? 'w-36 sm:w-44 h-24 sm:h-28 shrink-0'
+              : 'aspect-video w-full'
           }`}
         >
-          {camOff || mediaError ? (
-            <div className="flex flex-col items-center gap-1 text-white/80">
-              <Avatar
-                name={currentName}
-                themeIndex={currentThemeIndex}
-                photoDataUrl={currentPhoto}
-                size={mobileCompact ? 'sm' : 'lg'}
-              />
+          {!localVideoOpen ? (
+            <div className="flex flex-col items-center gap-1.5 text-white/80">
+              <div className="relative">
+                <div
+                  className={`rounded-full transition-all ${
+                    localSpeakingActive
+                      ? 'ring-4 ring-emerald-400/80 shadow-[0_0_18px_rgba(16,185,129,0.55)]'
+                      : ''
+                  }`}
+                >
+                  <Avatar
+                    name={currentName}
+                    themeIndex={currentThemeIndex}
+                    photoDataUrl={currentPhoto}
+                    size={mobileCompact ? 'sm' : 'md'}
+                  />
+                </div>
+                {localSpeakingActive ? (
+                  <span className="absolute -bottom-1 -right-1">
+                    <SpeakingMovingIcon size="sm" />
+                  </span>
+                ) : null}
+              </div>
               {!mobileCompact ? (
-                <span className="text-[11px] text-white/70">Camera off · Voice only</span>
+                <span className="text-[11px] text-white/70 inline-flex items-center gap-1">
+                  {micMuted ? (
+                    <>
+                      <MicOff className="w-3 h-3 text-red-400" />
+                      Muted · Camera closed
+                    </>
+                  ) : localSpeakingActive ? (
+                    <>
+                      <SpeakingWaveBars />
+                      <span className="text-emerald-300">Speaking · Voice only</span>
+                    </>
+                  ) : (
+                    <>
+                      <VideoOff className="w-3 h-3" />
+                      Camera closed · Voice only
+                    </>
+                  )}
+                </span>
               ) : null}
             </div>
           ) : (
@@ -859,9 +1063,14 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
               className="w-full h-full object-cover scale-x-[-1]"
             />
           )}
-          <div className="absolute bottom-2 left-2 px-2.5 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium max-w-[85%] truncate">
-            {currentName} (You)
-          </div>
+          <VideoTileStatusOverlay
+            name={`${currentName} (You)`}
+            micMuted={micMuted}
+            isSpeaking={localSpeaking}
+            showVideoStatus={true}
+            videoOpen={localVideoOpen}
+            compact={mobileCompact}
+          />
         </div>
 
         {visiblePeers.map((member) => (
@@ -872,6 +1081,7 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
             connStatus={peerStatuses[member.uid]}
             speakerMuted={speakerMuted}
             compact={mobileCompact}
+            onEnlarge={(uid) => setEnlargedUid(uid)}
             onManualReconnect={handleManualReconnect}
           />
         ))}
@@ -880,18 +1090,63 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
       {/* Desktop Spacious Full-Height Grid */}
       <div className="hidden lg:flex flex-1 min-h-0 overflow-y-auto nook-scroll p-4 items-center justify-center">
         <div className={`grid ${desktopGridCols} gap-3 w-full max-w-5xl my-auto`}>
-          <div className="relative aspect-video w-full min-h-[200px] rounded-2xl overflow-hidden bg-neutral-900 border-2 border-[var(--nook-primary)] flex items-center justify-center">
-            {camOff || mediaError ? (
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => setEnlargedUid(currentUid)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setEnlargedUid(currentUid);
+              }
+            }}
+            title="Click to enlarge your video window"
+            className={`relative aspect-video w-full rounded-2xl overflow-hidden bg-neutral-950 border-2 flex items-center justify-center cursor-pointer transition-all ${
+              localSpeakingActive
+                ? 'border-emerald-400 ring-2 ring-emerald-400/80 shadow-[0_0_20px_rgba(16,185,129,0.32)]'
+                : 'border-[var(--nook-primary)]'
+            }`}
+          >
+            {!localVideoOpen ? (
               <div className="flex flex-col items-center gap-2 text-white/85">
-                <Avatar
-                  name={currentName}
-                  themeIndex={currentThemeIndex}
-                  photoDataUrl={currentPhoto}
-                  size="lg"
-                />
-                <span className="text-xs text-white/70 inline-flex items-center gap-1">
-                  <VideoOff className="w-3.5 h-3.5" />
-                  Camera off · Voice only
+                <div className="relative">
+                  <div
+                    className={`rounded-full transition-all ${
+                      localSpeakingActive
+                        ? 'ring-4 ring-emerald-400/80 shadow-[0_0_18px_rgba(16,185,129,0.55)]'
+                        : ''
+                    }`}
+                  >
+                    <Avatar
+                      name={currentName}
+                      themeIndex={currentThemeIndex}
+                      photoDataUrl={currentPhoto}
+                      size="lg"
+                    />
+                  </div>
+                  {localSpeakingActive ? (
+                    <span className="absolute -bottom-1 -right-1">
+                      <SpeakingMovingIcon size="md" />
+                    </span>
+                  ) : null}
+                </div>
+                <span className="text-xs text-white/75 inline-flex items-center gap-1.5">
+                  {micMuted ? (
+                    <>
+                      <MicOff className="w-3.5 h-3.5 text-red-400" />
+                      Muted · Camera closed
+                    </>
+                  ) : localSpeakingActive ? (
+                    <>
+                      <SpeakingWaveBars />
+                      <span className="text-emerald-300">Speaking · Voice only</span>
+                    </>
+                  ) : (
+                    <>
+                      <VideoOff className="w-3.5 h-3.5" />
+                      Camera closed · Voice only
+                    </>
+                  )}
                 </span>
               </div>
             ) : (
@@ -903,9 +1158,13 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
                 className="w-full h-full object-cover scale-x-[-1]"
               />
             )}
-            <div className="absolute bottom-3 left-3 px-3 py-1 rounded-full bg-black/65 text-white text-xs font-medium">
-              {currentName} (You)
-            </div>
+            <VideoTileStatusOverlay
+              name={`${currentName} (You)`}
+              micMuted={micMuted}
+              isSpeaking={localSpeaking}
+              showVideoStatus={true}
+              videoOpen={localVideoOpen}
+            />
           </div>
 
           {visiblePeers.map((member) => (
@@ -915,11 +1174,260 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
               stream={remoteStreams[member.uid]}
               connStatus={peerStatuses[member.uid]}
               speakerMuted={speakerMuted}
+              onEnlarge={(uid) => setEnlargedUid(uid)}
               onManualReconnect={handleManualReconnect}
             />
           ))}
         </div>
       </div>
+
+      {/* Click-to-Enlarge Fullscreen Spotlight Modal */}
+      {enlargedUid ? (
+        <div className="fixed inset-0 z-50 bg-neutral-950/95 backdrop-blur-sm flex flex-col text-white">
+          <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-white/10 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="font-display font-bold text-sm sm:text-base truncate">
+                {enlargedUid === currentUid
+                  ? `${currentName} (You)`
+                  : enlargedPeer?.guestName || 'Participant'}
+              </span>
+              {enlargedSpeaking && !enlargedMicMuted ? (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-600/90 text-xs font-semibold text-white">
+                  <SpeakingMovingIcon size="sm" />
+                  <SpeakingWaveBars />
+                  Speaking
+                </span>
+              ) : null}
+              <span
+                className={`inline-flex items-center gap-1 text-xs font-medium ${
+                  enlargedMicMuted ? 'text-red-300' : 'text-emerald-300'
+                }`}
+              >
+                {enlargedMicMuted ? (
+                  <>
+                    <MicOff className="w-3.5 h-3.5" />
+                    Muted
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-3.5 h-3.5" />
+                    Mic On
+                  </>
+                )}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 text-xs font-medium ${
+                  enlargedVideoOpen ? 'text-sky-300' : 'text-red-300'
+                }`}
+              >
+                {enlargedVideoOpen ? (
+                  <>
+                    <Video className="w-3.5 h-3.5" />
+                    Video Open
+                  </>
+                ) : (
+                  <>
+                    <VideoOff className="w-3.5 h-3.5" />
+                    Video Closed
+                  </>
+                )}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setEnlargedUid(null)}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-bold cursor-pointer shrink-0"
+              title="Close big view and return to group video calling"
+              aria-label="Close big view and return to group video calling"
+            >
+              <X className="w-4 h-4" />
+              <span>Close</span>
+            </button>
+          </div>
+
+          <div
+            className="flex-1 min-h-0 p-3 sm:p-6 flex items-center justify-center"
+            onClick={() => setEnlargedUid(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`relative w-full h-full max-w-6xl rounded-3xl overflow-hidden bg-black border flex items-center justify-center ${
+                enlargedSpeaking && !enlargedMicMuted
+                  ? 'border-emerald-400 ring-2 ring-emerald-400/80'
+                  : 'border-white/15'
+              }`}
+            >
+              {enlargedStream && enlargedVideoOpen ? (
+                <StreamVideoPlayer
+                  stream={enlargedStream}
+                  mirrored={enlargedUid === currentUid}
+                />
+              ) : (
+                <div className="flex flex-col items-center gap-3 text-white/85 px-4 text-center">
+                  <div className="relative">
+                    <div
+                      className={`rounded-full transition-all ${
+                        enlargedSpeaking && !enlargedMicMuted
+                          ? 'ring-4 ring-emerald-400 shadow-[0_0_24px_rgba(16,185,129,0.55)]'
+                          : ''
+                      }`}
+                    >
+                      <Avatar
+                        name={
+                          enlargedUid === currentUid
+                            ? currentName
+                            : enlargedPeer?.guestName || 'Guest'
+                        }
+                        themeIndex={
+                          enlargedUid === currentUid
+                            ? currentThemeIndex
+                            : enlargedPeer?.themeIndex ?? 0
+                        }
+                        photoDataUrl={
+                          enlargedUid === currentUid
+                            ? currentPhoto
+                            : enlargedPeer?.photoDataUrl
+                        }
+                        size="xl"
+                      />
+                    </div>
+                    {enlargedSpeaking && !enlargedMicMuted ? (
+                      <span className="absolute -bottom-1 -right-1">
+                        <SpeakingMovingIcon size="md" />
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-sm font-semibold">
+                    {enlargedMicMuted ? 'Microphone muted' : 'Camera closed · Voice only'}
+                  </p>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setEnlargedUid(null)}
+                className="absolute inset-0 cursor-zoom-out"
+                aria-label="Click to exit enlarged view"
+                title="Click to minimize"
+              />
+
+              <VideoTileStatusOverlay
+                name={
+                  enlargedUid === currentUid
+                    ? `${currentName} (You)`
+                    : enlargedPeer?.guestName || 'Participant'
+                }
+                micMuted={enlargedMicMuted}
+                isSpeaking={enlargedSpeaking}
+                showVideoStatus={true}
+                videoOpen={enlargedVideoOpen}
+                enlarged={true}
+              />
+            </div>
+          </div>
+
+          {/* Bottom Filmstrip + Call Controls */}
+          <div className="px-4 py-3 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
+            {totalParticipants > 1 ? (
+              <div className="flex items-center gap-2 overflow-x-auto max-w-full nook-scroll">
+                <button
+                  type="button"
+                  onClick={() => setEnlargedUid(currentUid)}
+                  className={`px-3 h-9 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border cursor-pointer shrink-0 ${
+                    enlargedUid === currentUid
+                      ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-transparent'
+                      : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+                  }`}
+                >
+                  {localSpeakingActive ? (
+                    <SpeakingWaveBars className="text-emerald-300" />
+                  ) : micMuted ? (
+                    <MicOff className="w-3.5 h-3.5 text-red-300" />
+                  ) : (
+                    <Mic className="w-3.5 h-3.5 text-emerald-300" />
+                  )}
+                  <span>You</span>
+                </button>
+                {visiblePeers.map((peer) => {
+                  const isActive = enlargedUid === peer.uid;
+                  return (
+                    <button
+                      key={peer.uid}
+                      type="button"
+                      onClick={() => setEnlargedUid(peer.uid)}
+                      className={`px-3 h-9 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border cursor-pointer shrink-0 ${
+                        isActive
+                          ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-transparent'
+                          : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+                      }`}
+                    >
+                      {peer.stageMicMuted ? (
+                        <MicOff className="w-3.5 h-3.5 text-red-300" />
+                      ) : (
+                        <Mic className="w-3.5 h-3.5 text-emerald-300" />
+                      )}
+                      <span className="truncate max-w-[110px]">{peer.guestName}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div />
+            )}
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={toggleMic}
+                className={`h-10 px-3.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold border cursor-pointer ${
+                  micMuted
+                    ? 'bg-red-600 border-red-500 text-white'
+                    : 'bg-white/10 border-white/15 text-white hover:bg-white/20'
+                }`}
+              >
+                {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                <span>{micMuted ? 'Unmute' : 'Mute'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleCam()}
+                className={`h-10 px-3.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold border cursor-pointer ${
+                  camOff
+                    ? 'bg-red-600 border-red-500 text-white'
+                    : 'bg-white/10 border-white/15 text-white hover:bg-white/20'
+                }`}
+              >
+                {camOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+                <span>{camOff ? 'Open Video' : 'Close Video'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSpeakerMuted((m) => !m)}
+                className={`w-10 h-10 rounded-xl inline-flex items-center justify-center border cursor-pointer ${
+                  speakerMuted
+                    ? 'bg-red-600 border-red-500 text-white'
+                    : 'bg-white/10 border-white/15 text-white hover:bg-white/20'
+                }`}
+                title={speakerMuted ? 'Unmute call sound' : 'Mute call sound'}
+              >
+                {speakerMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEnlargedUid(null);
+                  onLeaveStage();
+                }}
+                className="h-10 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <PhoneOff className="w-4 h-4" />
+                <span>Leave</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 };

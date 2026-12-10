@@ -100,6 +100,8 @@
         "isOnline": { "type": "boolean" },
         "isTyping": { "type": "boolean" },
         "inVideoStage": { "type": "boolean" },
+        "stageMicMuted": { "type": "boolean" },
+        "stageCamOff": { "type": "boolean" },
         "lastReadAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -216,10 +218,66 @@
         "answer": { "type": "string", "maxLength": 20000 },
         "callerCandidates": { "type": "array" },
         "calleeCandidates": { "type": "array" },
+        "callerMicMuted": { "type": "boolean" },
+        "calleeMicMuted": { "type": "boolean" },
+        "callerCamOff": { "type": "boolean" },
+        "calleeCamOff": { "type": "boolean" },
+        "conferenceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "chatId", "callerUid", "calleeUid", "callerName", "mode", "status", "createdAt", "updatedAt"]
+    },
+    "FriendCall": {
+      "title": "FriendCall",
+      "description": "Multi-friend voice or video conference call strictly between registered Nook friends (up to 8 participants).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "mode": { "type": "string", "enum": ["audio", "video"] },
+        "status": { "type": "string", "enum": ["active", "ended"] },
+        "invitedUids": { "type": "array" },
+        "originChatId": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "startedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "hostUid", "hostName", "mode", "status", "invitedUids", "startedAtMs", "createdAt", "updatedAt"]
+    },
+    "FriendCallParticipant": {
+      "title": "FriendCallParticipant",
+      "description": "Live participant status (inCall, micMuted, camOff, declined) in a multi-friend call.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guestName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "themeIndex": { "type": "integer" },
+        "photoDataUrl": { "type": "string", "maxLength": 260000 },
+        "inCall": { "type": "boolean" },
+        "micMuted": { "type": "boolean" },
+        "camOff": { "type": "boolean" },
+        "declined": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "callId", "guestName", "themeIndex", "inCall", "micMuted", "camOff", "updatedAt"]
+    },
+    "FriendCallSignal": {
+      "title": "FriendCallSignal",
+      "description": "WebRTC signaling payload for a multi-friend call.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["offer", "answer", "ice"] },
+        "payload": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "callId", "fromUid", "toUid", "kind", "payload", "createdAt"]
     },
     "FriendRequest": {
       "title": "FriendRequest",
@@ -314,6 +372,18 @@
     "/directChats/{chatId}/calls/{callId}": {
       "schema": { "$ref": "#/entities/DirectCall" },
       "description": "1-to-1 WebRTC voice and video call signaling."
+    },
+    "/friendCalls/{callId}": {
+      "schema": { "$ref": "#/entities/FriendCall" },
+      "description": "Multi-friend voice and video call session strictly for registered friends."
+    },
+    "/friendCalls/{callId}/participants/{participantUid}": {
+      "schema": { "$ref": "#/entities/FriendCallParticipant" },
+      "description": "Live participant presence and mic/camera state inside a multi-friend call."
+    },
+    "/friendCalls/{callId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/FriendCallSignal" },
+      "description": "WebRTC mesh signaling payloads for a multi-friend call."
     },
     "/friendRequests/{requestId}": {
       "schema": { "$ref": "#/entities/FriendRequest" },

@@ -19,6 +19,7 @@ import {
   PhoneIncoming,
   PhoneOff,
   UserCheck,
+  UserPlus,
   Users,
   Video,
   VideoOff,
@@ -50,7 +51,10 @@ import {
   StickerShape,
 } from '../types/nook';
 import { playCallConnectedChime } from '../utils/ringtone';
+import { useSpeakingDetector } from '../utils/speaking';
 import { Avatar } from './Avatar';
+import { SpeakingMovingIcon, SpeakingWaveBars, VideoTileStatusOverlay } from './CallStatusOverlay';
+import { AddFriendsToCallModal } from './FriendCallPanel';
 import { MessageStream } from './MessageStream';
 
 export interface FriendSummary {
@@ -720,13 +724,54 @@ const ICE_SERVERS: RTCConfiguration = {
   rtcpMuxPolicy: 'require',
 };
 
+const DirectStreamVideo: React.FC<{
+  stream: MediaStream;
+  mirrored?: boolean;
+  className?: string;
+}> = ({ stream, mirrored = false, className = '' }) => {
+  const ref = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    el.muted = true;
+    void el.play().catch(() => {});
+  }, [stream]);
+
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      playsInline
+      muted
+      className={`w-full h-full object-contain ${mirrored ? 'scale-x-[-1]' : ''} ${className}`}
+    />
+  );
+};
+
 interface DirectCallPanelProps {
   chatId: string;
   call: DirectCall;
   currentUid: string;
+  currentName?: string;
+  currentThemeIndex?: number;
+  currentPhoto?: string;
+  otherUid: string;
   otherName: string;
   otherThemeIndex: number;
   otherPhoto?: string;
+  isFriendChat?: boolean;
+  friends?: FriendSummary[];
+  onAddFriendsToCall?: (
+    friendUids: string[],
+    mode: 'audio' | 'video',
+    keepVideoOn: boolean,
+    directCallId: string
+  ) => Promise<void>;
+  onUpgradeToFriendCall?: (conferenceId: string, keepVideoOn: boolean) => void;
   autoAnswer?: { callId: string; withVideo: boolean } | null;
   onAutoAnswerHandled?: () => void;
   expandedCall: boolean;
@@ -738,9 +783,17 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
   chatId,
   call,
   currentUid,
+  currentName = 'You',
+  currentThemeIndex = 0,
+  currentPhoto,
+  otherUid,
   otherName,
   otherThemeIndex,
   otherPhoto,
+  isFriendChat = false,
+  friends = [],
+  onAddFriendsToCall,
+  onUpgradeToFriendCall,
   autoAnswer,
   onAutoAnswerHandled,
   expandedCall,
@@ -759,9 +812,12 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
   const bufferedLocalCandidatesRef = useRef<string[]>([]);
   const callerDocCreatedRef = useRef(false);
   const answeringRef = useRef(false);
+  const upgradedRef = useRef(false);
   const liveCallRef = useRef<DirectCall>(call);
   const onCallEndedRef = useRef(onCallEnded);
   onCallEndedRef.current = onCallEnded;
+  const onUpgradeRef = useRef(onUpgradeToFriendCall);
+  onUpgradeRef.current = onUpgradeToFriendCall;
 
   const [liveCall, setLiveCall] = useState<DirectCall>(call);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -769,9 +825,33 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
   const [micMuted, setMicMuted] = useState(false);
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [camOff, setCamOff] = useState(call.mode === 'audio');
-  const [mobileCompact, setMobileCompact] = useState(true);
+  const camOffRef = useRef(camOff);
+  camOffRef.current = camOff;
+  // Spacious personal call layout is exclusively for accepted friends; others stay compact for chat
+  const [mobileCompact, setMobileCompact] = useState(!isFriendChat);
+  const [enlargedTarget, setEnlargedTarget] = useState<'remote' | 'local' | null>(null);
+  const [addFriendsOpen, setAddFriendsOpen] = useState(false);
+  const [invitingFriends, setInvitingFriends] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [connectionLabel, setConnectionLabel] = useState<string>('');
+
+  const syncDirectMediaFlags = (nextMicMuted: boolean, nextCamOff: boolean) => {
+    void updateDoc(doc(db, 'directChats', chatId, 'calls', call.id), {
+      ...(isCaller
+        ? { callerMicMuted: nextMicMuted, callerCamOff: nextCamOff }
+        : { calleeMicMuted: nextMicMuted, calleeCamOff: nextCamOff }),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  };
+
+  useEffect(() => {
+    if (!enlargedTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEnlargedTarget(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [enlargedTarget]);
 
   const syncParentActiveCall = async (
     status: 'ringing' | 'connected' | 'ended' | 'declined',
@@ -903,6 +983,13 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
         liveCallRef.current = data;
         setLiveCall(data);
 
+        if (data.conferenceId && !upgradedRef.current) {
+          upgradedRef.current = true;
+          cleanup();
+          onUpgradeRef.current?.(data.conferenceId, !camOffRef.current);
+          return;
+        }
+
         if (data.status === 'ended' || data.status === 'declined') {
           cleanup();
           onCallEndedRef.current();
@@ -991,6 +1078,8 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
           offer: JSON.stringify(offer),
           callerCandidates: initialCandidates,
           calleeCandidates: [],
+          callerMicMuted: false,
+          callerCamOff: !hasVideo,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1089,6 +1178,8 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
       await updateDoc(callRef, {
         status: 'connected',
         answer: JSON.stringify(answer),
+        calleeMicMuted: false,
+        calleeCamOff: !hasVideo,
         ...(initialCalleeCandidates.length > 0
           ? { calleeCandidates: arrayUnion(...initialCalleeCandidates) }
           : {}),
@@ -1147,6 +1238,7 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
       t.enabled = !next;
     });
     setMicMuted(next);
+    syncDirectMediaFlags(next, camOff);
   };
 
   const toggleCam = () => {
@@ -1160,15 +1252,23 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
       t.enabled = !next;
     });
     setCamOff(next);
+    syncDirectMediaFlags(micMuted, next);
   };
 
   const isVideoActive = liveCall.mode === 'video' && (liveCall.status === 'connected' || isCaller);
+  const remoteMicMuted = Boolean(isCaller ? liveCall.calleeMicMuted : liveCall.callerMicMuted);
+  const remoteCamOff = Boolean(isCaller ? liveCall.calleeCamOff : liveCall.callerCamOff);
   const remoteHasVideo = Boolean(
     remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
   );
-  const localHasVideo = Boolean(
+  const remoteVideoOpen = remoteHasVideo && !remoteCamOff;
+  const localVideoOpen = Boolean(
     localStream && localStream.getVideoTracks().some((t) => t.readyState === 'live') && !camOff
   );
+  const localSpeaking = useSpeakingDetector(localStream, micMuted);
+  const remoteSpeaking = useSpeakingDetector(remoteStream, remoteMicMuted);
+  const localSpeakingActive = localSpeaking && !micMuted;
+  const remoteSpeakingActive = remoteSpeaking && !remoteMicMuted;
 
   // Keep mobile screen awake during active 1-to-1 call so OS sleep doesn't drop the connection
   useEffect(() => {
@@ -1199,23 +1299,23 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
   // Reactively bind local video element without resetting srcObject unnecessarily
   useEffect(() => {
     const el = localVideoRef.current;
-    if (!el || !localStream || !localHasVideo) return;
+    if (!el || !localStream || !localVideoOpen) return;
     if (el.srcObject !== localStream) {
       el.srcObject = localStream;
     }
     void el.play().catch(() => {});
-  }, [localStream, localHasVideo, isVideoActive, mobileCompact, expandedCall]);
+  }, [localStream, localVideoOpen, isVideoActive, mobileCompact, expandedCall]);
 
   // Reactively bind remote video element (always muted; sound routes cleanly through remoteAudioRef)
   useEffect(() => {
     const el = remoteVideoRef.current;
-    if (!el || !remoteStream || !remoteHasVideo || !isVideoActive) return;
+    if (!el || !remoteStream || !remoteVideoOpen || !isVideoActive) return;
     if (el.srcObject !== remoteStream) {
       el.srcObject = remoteStream;
     }
     el.muted = true;
     void el.play().catch(() => {});
-  }, [remoteStream, remoteHasVideo, isVideoActive, mobileCompact, expandedCall]);
+  }, [remoteStream, remoteVideoOpen, isVideoActive, mobileCompact, expandedCall]);
 
   // Reactively bind remote audio element (always mounted so voice never drops when video is off)
   useEffect(() => {
@@ -1247,16 +1347,45 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
       <audio ref={remoteAudioRef} autoPlay playsInline muted={speakerMuted} className="hidden" />
       <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-[var(--nook-border)] shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Avatar name={otherName} themeIndex={otherThemeIndex} photoDataUrl={otherPhoto} size="sm" />
+          <div className="relative shrink-0">
+            <div
+              className={`rounded-full transition-all ${
+                remoteSpeakingActive
+                  ? 'ring-2 ring-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.55)]'
+                  : ''
+              }`}
+            >
+              <Avatar name={otherName} themeIndex={otherThemeIndex} photoDataUrl={otherPhoto} size="sm" />
+            </div>
+            {remoteSpeakingActive ? (
+              <span className="absolute -bottom-1 -right-1">
+                <SpeakingMovingIcon size="sm" />
+              </span>
+            ) : null}
+          </div>
           <div className="min-w-0">
             <p className="font-display font-bold text-sm truncate">{otherName}</p>
-            <p className="text-xs text-[var(--nook-text-muted)] flex items-center gap-1 truncate">
+            <p className="text-xs text-[var(--nook-text-muted)] flex items-center gap-1.5 truncate">
               {liveCall.status === 'ringing' ? (
                 <>
                   <PhoneIncoming className="w-3 h-3 text-[var(--nook-primary)] shrink-0" />
                   {isCaller
                     ? `Ringing (${liveCall.mode === 'video' ? 'Video' : 'Voice'})…`
                     : `Incoming ${liveCall.mode} call`}
+                </>
+              ) : remoteSpeakingActive ? (
+                <>
+                  <SpeakingWaveBars className="text-emerald-500 shrink-0" />
+                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                    {otherName} is speaking
+                  </span>
+                </>
+              ) : remoteMicMuted ? (
+                <>
+                  <MicOff className="w-3 h-3 text-red-500 shrink-0" />
+                  <span className="text-red-600 dark:text-red-400 font-medium">
+                    {otherName} muted mic
+                  </span>
                 </>
               ) : (
                 connectionLabel ||
@@ -1385,6 +1514,18 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
                 </>
               ) : null}
 
+              {isFriendChat && onAddFriendsToCall ? (
+                <button
+                  type="button"
+                  onClick={() => setAddFriendsOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 h-9 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold hover:opacity-90 cursor-pointer"
+                  title="Add more friends to this call"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Add Friends</span>
+                </button>
+              ) : null}
+
               <button
                 type="button"
                 onClick={() => void handleEndOrDecline('ended')}
@@ -1405,7 +1546,7 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
       {isVideoActive ? (
         <div
           className={`p-3 lg:flex-1 lg:min-h-0 lg:flex lg:items-center lg:justify-center ${
-            mobileCompact ? 'max-h-36 lg:max-h-none' : ''
+            mobileCompact ? 'max-h-40 lg:max-h-none' : ''
           }`}
         >
           <div
@@ -1417,68 +1558,613 @@ export const DirectCallPanel: React.FC<DirectCallPanelProps> = ({
                 : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-1'
             }`}
           >
+            {/* Remote Video Window — Click to Enlarge */}
             <div
-              className={`relative rounded-2xl overflow-hidden bg-neutral-900 border border-[var(--nook-border)] flex items-center justify-center ${
-                mobileCompact ? 'h-28 lg:h-auto lg:aspect-video' : 'aspect-video'
+              role="button"
+              tabIndex={0}
+              onClick={() => setEnlargedTarget('remote')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setEnlargedTarget('remote');
+                }
+              }}
+              title={`Click to enlarge ${otherName}'s video window`}
+              className={`relative rounded-2xl overflow-hidden bg-neutral-950 border flex items-center justify-center cursor-pointer transition-all ${
+                remoteSpeakingActive
+                  ? 'border-emerald-400 ring-2 ring-emerald-400/85 shadow-[0_0_20px_rgba(16,185,129,0.34)]'
+                  : 'border-[var(--nook-border)] hover:border-white/30'
+              } ${
+                mobileCompact
+                  ? 'h-28 sm:h-32 lg:h-auto lg:aspect-video'
+                  : isFriendChat
+                  ? 'aspect-[4/3] sm:aspect-video min-h-[220px] sm:min-h-[260px] lg:min-h-[280px]'
+                  : 'aspect-video'
               }`}
             >
-              {remoteHasVideo ? (
+              {remoteVideoOpen ? (
                 <video
                   ref={remoteVideoRef}
                   autoPlay
                   playsInline
                   muted
-                  className="w-full h-full object-cover"
+                  className={`w-full h-full ${isFriendChat ? 'object-contain' : 'object-cover'}`}
                 />
               ) : (
-                <div className="flex flex-col items-center gap-1.5 text-white/80 px-2 text-center">
-                  <Avatar
-                    name={otherName}
-                    themeIndex={otherThemeIndex}
-                    photoDataUrl={otherPhoto}
-                    size={mobileCompact ? 'sm' : 'lg'}
-                  />
+                <div className="flex flex-col items-center gap-2 text-white/85 px-3 text-center">
+                  <div className="relative">
+                    <div
+                      className={`rounded-full transition-all ${
+                        remoteSpeakingActive
+                          ? 'ring-4 ring-emerald-400/85 shadow-[0_0_18px_rgba(16,185,129,0.55)]'
+                          : ''
+                      }`}
+                    >
+                      <Avatar
+                        name={otherName}
+                        themeIndex={otherThemeIndex}
+                        photoDataUrl={otherPhoto}
+                        size={mobileCompact ? 'sm' : 'lg'}
+                      />
+                    </div>
+                    {remoteSpeakingActive ? (
+                      <span className="absolute -bottom-1 -right-1">
+                        <SpeakingMovingIcon size="md" />
+                      </span>
+                    ) : null}
+                  </div>
                   {!mobileCompact ? (
-                    <span className="text-xs text-white/70">
-                      {liveCall.status === 'connected'
-                        ? remoteStream
-                          ? 'Voice only'
-                          : 'Connecting video…'
-                        : 'Calling…'}
+                    <span className="text-xs text-white/75 inline-flex items-center gap-1.5">
+                      {liveCall.status === 'connected' ? (
+                        remoteStream ? (
+                          remoteMicMuted ? (
+                            <>
+                              <MicOff className="w-3.5 h-3.5 text-red-400" />
+                              Muted · Camera closed
+                            </>
+                          ) : remoteSpeakingActive ? (
+                            <>
+                              <SpeakingWaveBars className="text-emerald-400" />
+                              <span className="text-emerald-300 font-medium">Speaking · Voice only</span>
+                            </>
+                          ) : (
+                            <>
+                              <VideoOff className="w-3.5 h-3.5 text-white/60" />
+                              Camera closed · Voice only
+                            </>
+                          )
+                        ) : (
+                          'Connecting video…'
+                        )
+                      ) : (
+                        'Calling…'
+                      )}
                     </span>
                   ) : null}
                 </div>
               )}
-              <span className="absolute bottom-2 left-2 px-2.5 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium">
-                {otherName}
-              </span>
+
+              <VideoTileStatusOverlay
+                name={otherName}
+                micMuted={remoteMicMuted}
+                isSpeaking={remoteSpeaking}
+                showVideoStatus={true}
+                videoOpen={remoteVideoOpen}
+                compact={mobileCompact}
+              />
             </div>
 
+            {/* Local Video Window — Click to Enlarge */}
             <div
-              className={`relative rounded-2xl overflow-hidden bg-neutral-900 border border-[var(--nook-primary)] flex items-center justify-center ${
-                mobileCompact ? 'h-28 lg:h-auto lg:aspect-video' : 'aspect-video'
+              role="button"
+              tabIndex={0}
+              onClick={() => setEnlargedTarget('local')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setEnlargedTarget('local');
+                }
+              }}
+              title="Click to enlarge your video window"
+              className={`relative rounded-2xl overflow-hidden bg-neutral-950 border flex items-center justify-center cursor-pointer transition-all ${
+                localSpeakingActive
+                  ? 'border-emerald-400 ring-2 ring-emerald-400/85 shadow-[0_0_20px_rgba(16,185,129,0.34)]'
+                  : 'border-[var(--nook-primary)]'
+              } ${
+                mobileCompact
+                  ? 'h-28 sm:h-32 lg:h-auto lg:aspect-video'
+                  : isFriendChat
+                  ? 'aspect-[4/3] sm:aspect-video min-h-[220px] sm:min-h-[260px] lg:min-h-[280px]'
+                  : 'aspect-video'
               }`}
             >
-              {localHasVideo ? (
+              {localVideoOpen ? (
                 <video
                   ref={localVideoRef}
                   autoPlay
                   playsInline
                   muted
-                  className="w-full h-full object-cover scale-x-[-1]"
+                  className={`w-full h-full ${isFriendChat ? 'object-contain' : 'object-cover'} scale-x-[-1]`}
                 />
               ) : (
-                <div className="flex flex-col items-center gap-1 text-white/80">
-                  <VideoOff className="w-5 h-5 text-white/70" />
-                  <span className="text-[11px] text-white/70">Camera off · Voice only</span>
+                <div className="flex flex-col items-center gap-2 text-white/85 px-3 text-center">
+                  <div className="relative">
+                    <div
+                      className={`rounded-full transition-all ${
+                        localSpeakingActive
+                          ? 'ring-4 ring-emerald-400/85 shadow-[0_0_18px_rgba(16,185,129,0.55)]'
+                          : ''
+                      }`}
+                    >
+                      <Avatar
+                        name={currentName}
+                        themeIndex={currentThemeIndex}
+                        photoDataUrl={currentPhoto}
+                        size={mobileCompact ? 'sm' : 'lg'}
+                      />
+                    </div>
+                    {localSpeakingActive ? (
+                      <span className="absolute -bottom-1 -right-1">
+                        <SpeakingMovingIcon size="md" />
+                      </span>
+                    ) : null}
+                  </div>
+                  {!mobileCompact ? (
+                    <span className="text-xs text-white/75 inline-flex items-center gap-1.5">
+                      {micMuted ? (
+                        <>
+                          <MicOff className="w-3.5 h-3.5 text-red-400" />
+                          Muted · Camera closed
+                        </>
+                      ) : localSpeakingActive ? (
+                        <>
+                          <SpeakingWaveBars className="text-emerald-400" />
+                          <span className="text-emerald-300 font-medium">Speaking · Voice only</span>
+                        </>
+                      ) : (
+                        <>
+                          <VideoOff className="w-3.5 h-3.5 text-white/60" />
+                          Camera closed · Voice only
+                        </>
+                      )}
+                    </span>
+                  ) : null}
                 </div>
               )}
-              <span className="absolute bottom-2 left-2 px-2.5 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium">
-                You
-              </span>
+
+              <VideoTileStatusOverlay
+                name="You"
+                micMuted={micMuted}
+                isSpeaking={localSpeaking}
+                showVideoStatus={true}
+                videoOpen={localVideoOpen}
+                compact={mobileCompact}
+              />
             </div>
           </div>
         </div>
+      ) : (
+        /* 1-to-1 Voice Calling Window showing who is speaking (with moving icon) & mic muted/unmuted */
+        <div className="px-3 sm:px-4 py-3 grid grid-cols-2 gap-2.5">
+          {/* Remote Participant Voice Card */}
+          <div
+            className={`relative rounded-2xl p-3 bg-[var(--nook-surface-muted)] border flex items-center gap-2.5 transition-all ${
+              remoteSpeakingActive
+                ? 'border-emerald-500 ring-2 ring-emerald-500/40 bg-emerald-500/5'
+                : 'border-[var(--nook-border)]'
+            }`}
+          >
+            <div className="relative shrink-0">
+              <div
+                className={`rounded-full transition-all ${
+                  remoteSpeakingActive
+                    ? 'ring-2 ring-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.55)]'
+                    : ''
+                }`}
+              >
+                <Avatar name={otherName} themeIndex={otherThemeIndex} photoDataUrl={otherPhoto} size="sm" />
+              </div>
+              {remoteSpeakingActive ? (
+                <span className="absolute -bottom-1 -right-1">
+                  <SpeakingMovingIcon size="sm" />
+                </span>
+              ) : null}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold truncate">{otherName}</p>
+              <p className="text-[11px] flex items-center gap-1 mt-0.5 truncate">
+                {liveCall.status !== 'connected' ? (
+                  <span className="text-[var(--nook-text-muted)]">
+                    {isCaller ? 'Ringing…' : 'Incoming…'}
+                  </span>
+                ) : remoteMicMuted ? (
+                  <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-semibold">
+                    <MicOff className="w-3 h-3 shrink-0" />
+                    Muted
+                  </span>
+                ) : remoteSpeakingActive ? (
+                  <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-semibold">
+                    <SpeakingWaveBars />
+                    Speaking
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[var(--nook-text-muted)]">
+                    <Mic className="w-3 h-3 text-emerald-500 shrink-0" />
+                    Mic On
+                  </span>
+                )}
+              </p>
+            </div>
+            <span
+              className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                remoteMicMuted
+                  ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                  : remoteSpeakingActive
+                  ? 'bg-emerald-500 text-white'
+                  : 'bg-[var(--nook-surface)] text-emerald-600 dark:text-emerald-400 border border-[var(--nook-border)]'
+              }`}
+              title={remoteMicMuted ? `${otherName}'s mic is muted` : `${otherName}'s mic is on`}
+            >
+              {remoteMicMuted ? (
+                <MicOff className="w-3.5 h-3.5" />
+              ) : (
+                <Mic className={`w-3.5 h-3.5 ${remoteSpeakingActive ? 'animate-speak-icon' : ''}`} />
+              )}
+            </span>
+          </div>
+
+          {/* Local Participant Voice Card */}
+          <div
+            className={`relative rounded-2xl p-3 bg-[var(--nook-surface-muted)] border flex items-center gap-2.5 transition-all ${
+              localSpeakingActive
+                ? 'border-emerald-500 ring-2 ring-emerald-500/40 bg-emerald-500/5'
+                : 'border-[var(--nook-border)]'
+            }`}
+          >
+            <div className="relative shrink-0">
+              <div
+                className={`rounded-full transition-all ${
+                  localSpeakingActive
+                    ? 'ring-2 ring-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.55)]'
+                    : ''
+                }`}
+              >
+                <Avatar name={currentName} themeIndex={currentThemeIndex} photoDataUrl={currentPhoto} size="sm" />
+              </div>
+              {localSpeakingActive ? (
+                <span className="absolute -bottom-1 -right-1">
+                  <SpeakingMovingIcon size="sm" />
+                </span>
+              ) : null}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold truncate">You</p>
+              <p className="text-[11px] flex items-center gap-1 mt-0.5 truncate">
+                {micMuted ? (
+                  <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-semibold">
+                    <MicOff className="w-3 h-3 shrink-0" />
+                    Muted
+                  </span>
+                ) : localSpeakingActive ? (
+                  <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-semibold">
+                    <SpeakingWaveBars />
+                    Speaking
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[var(--nook-text-muted)]">
+                    <Mic className="w-3 h-3 text-emerald-500 shrink-0" />
+                    Mic On
+                  </span>
+                )}
+              </p>
+            </div>
+            <span
+              className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                micMuted
+                  ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                  : localSpeakingActive
+                  ? 'bg-emerald-500 text-white'
+                  : 'bg-[var(--nook-surface)] text-emerald-600 dark:text-emerald-400 border border-[var(--nook-border)]'
+              }`}
+              title={micMuted ? 'Your mic is muted' : 'Your mic is on'}
+            >
+              {micMuted ? (
+                <MicOff className="w-3.5 h-3.5" />
+              ) : (
+                <Mic className={`w-3.5 h-3.5 ${localSpeakingActive ? 'animate-speak-icon' : ''}`} />
+              )}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Click-to-Enlarge Fullscreen Spotlight Modal for 1-to-1 Video */}
+      {enlargedTarget && isVideoActive ? (
+        <div className="fixed inset-0 z-50 bg-neutral-950/95 backdrop-blur-sm flex flex-col text-white">
+          <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-white/10 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+              <span className="font-display font-bold text-sm sm:text-base truncate">
+                {enlargedTarget === 'remote' ? otherName : 'You'}
+              </span>
+              {(enlargedTarget === 'remote' ? remoteSpeakingActive : localSpeakingActive) ? (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-600/90 text-xs font-semibold text-white">
+                  <SpeakingMovingIcon size="sm" />
+                  <SpeakingWaveBars />
+                  Speaking
+                </span>
+              ) : null}
+              <span
+                className={`inline-flex items-center gap-1 text-xs font-medium ${
+                  (enlargedTarget === 'remote' ? remoteMicMuted : micMuted)
+                    ? 'text-red-300'
+                    : 'text-emerald-300'
+                }`}
+              >
+                {(enlargedTarget === 'remote' ? remoteMicMuted : micMuted) ? (
+                  <>
+                    <MicOff className="w-3.5 h-3.5" />
+                    Muted
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-3.5 h-3.5" />
+                    Mic On
+                  </>
+                )}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 text-xs font-medium ${
+                  (enlargedTarget === 'remote' ? remoteVideoOpen : localVideoOpen)
+                    ? 'text-sky-300'
+                    : 'text-red-300'
+                }`}
+              >
+                {(enlargedTarget === 'remote' ? remoteVideoOpen : localVideoOpen) ? (
+                  <>
+                    <Video className="w-3.5 h-3.5" />
+                    Video Open
+                  </>
+                ) : (
+                  <>
+                    <VideoOff className="w-3.5 h-3.5" />
+                    Video Closed
+                  </>
+                )}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setEnlargedTarget(null)}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-bold cursor-pointer shrink-0"
+              title="Close big view"
+              aria-label="Close big view"
+            >
+              <X className="w-4 h-4" />
+              <span>Close</span>
+            </button>
+          </div>
+
+          <div
+            className="flex-1 min-h-0 p-3 sm:p-6 flex items-center justify-center"
+            onClick={() => setEnlargedTarget(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`relative w-full h-full max-w-6xl rounded-3xl overflow-hidden bg-black border flex items-center justify-center ${
+                (enlargedTarget === 'remote' ? remoteSpeakingActive : localSpeakingActive)
+                  ? 'border-emerald-400 ring-2 ring-emerald-400/85'
+                  : 'border-white/15'
+              }`}
+            >
+              {enlargedTarget === 'remote' ? (
+                remoteStream && remoteVideoOpen ? (
+                  <DirectStreamVideo stream={remoteStream} mirrored={false} />
+                ) : (
+                  <div className="flex flex-col items-center gap-3 text-white/85 px-4 text-center">
+                    <div className="relative">
+                      <div
+                        className={`rounded-full transition-all ${
+                          remoteSpeakingActive
+                            ? 'ring-4 ring-emerald-400 shadow-[0_0_24px_rgba(16,185,129,0.55)]'
+                            : ''
+                        }`}
+                      >
+                        <Avatar
+                          name={otherName}
+                          themeIndex={otherThemeIndex}
+                          photoDataUrl={otherPhoto}
+                          size="xl"
+                        />
+                      </div>
+                      {remoteSpeakingActive ? (
+                        <span className="absolute -bottom-1 -right-1">
+                          <SpeakingMovingIcon size="md" />
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="text-sm font-semibold">
+                      {remoteMicMuted ? 'Microphone muted' : 'Camera closed · Voice only'}
+                    </p>
+                  </div>
+                )
+              ) : localStream && localVideoOpen ? (
+                <DirectStreamVideo stream={localStream} mirrored={true} />
+              ) : (
+                <div className="flex flex-col items-center gap-3 text-white/85 px-4 text-center">
+                  <div className="relative">
+                    <div
+                      className={`rounded-full transition-all ${
+                        localSpeakingActive
+                          ? 'ring-4 ring-emerald-400 shadow-[0_0_24px_rgba(16,185,129,0.55)]'
+                          : ''
+                      }`}
+                    >
+                      <Avatar
+                        name={currentName}
+                        themeIndex={currentThemeIndex}
+                        photoDataUrl={currentPhoto}
+                        size="xl"
+                      />
+                    </div>
+                    {localSpeakingActive ? (
+                      <span className="absolute -bottom-1 -right-1">
+                        <SpeakingMovingIcon size="md" />
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-sm font-semibold">
+                    {micMuted ? 'Microphone muted' : 'Camera closed · Voice only'}
+                  </p>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setEnlargedTarget(null)}
+                className="absolute inset-0 cursor-zoom-out"
+                aria-label="Click to minimize video window"
+                title="Click to minimize"
+              />
+
+              <VideoTileStatusOverlay
+                name={enlargedTarget === 'remote' ? otherName : 'You'}
+                micMuted={enlargedTarget === 'remote' ? remoteMicMuted : micMuted}
+                isSpeaking={enlargedTarget === 'remote' ? remoteSpeaking : localSpeaking}
+                showVideoStatus={true}
+                videoOpen={enlargedTarget === 'remote' ? remoteVideoOpen : localVideoOpen}
+                enlarged={true}
+              />
+            </div>
+          </div>
+
+          <div className="px-4 py-3 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setEnlargedTarget('remote')}
+                className={`px-3 h-9 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border cursor-pointer ${
+                  enlargedTarget === 'remote'
+                    ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-transparent'
+                    : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+                }`}
+              >
+                {remoteSpeakingActive ? (
+                  <SpeakingWaveBars className="text-emerald-300" />
+                ) : remoteMicMuted ? (
+                  <MicOff className="w-3.5 h-3.5 text-red-300" />
+                ) : (
+                  <Mic className="w-3.5 h-3.5 text-emerald-300" />
+                )}
+                <span className="truncate max-w-[120px]">{otherName}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEnlargedTarget('local')}
+                className={`px-3 h-9 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border cursor-pointer ${
+                  enlargedTarget === 'local'
+                    ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-transparent'
+                    : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+                }`}
+              >
+                {localSpeakingActive ? (
+                  <SpeakingWaveBars className="text-emerald-300" />
+                ) : micMuted ? (
+                  <MicOff className="w-3.5 h-3.5 text-red-300" />
+                ) : (
+                  <Mic className="w-3.5 h-3.5 text-emerald-300" />
+                )}
+                <span>You</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleMic}
+                className={`h-10 px-3.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold border cursor-pointer ${
+                  micMuted
+                    ? 'bg-red-600 border-red-500 text-white'
+                    : 'bg-white/10 border-white/15 text-white hover:bg-white/20'
+                }`}
+              >
+                {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                <span>{micMuted ? 'Unmute' : 'Mute'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleCam}
+                className={`h-10 px-3.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold border cursor-pointer ${
+                  camOff
+                    ? 'bg-red-600 border-red-500 text-white'
+                    : 'bg-white/10 border-white/15 text-white hover:bg-white/20'
+                }`}
+              >
+                {camOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+                <span>{camOff ? 'Open Video' : 'Close Video'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSpeakerMuted((m) => !m)}
+                className={`w-10 h-10 rounded-xl inline-flex items-center justify-center border cursor-pointer ${
+                  speakerMuted
+                    ? 'bg-red-600 border-red-500 text-white'
+                    : 'bg-white/10 border-white/15 text-white hover:bg-white/20'
+                }`}
+                title={speakerMuted ? 'Unmute call sound' : 'Mute call sound'}
+              >
+                {speakerMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              {isFriendChat && onAddFriendsToCall ? (
+                <button
+                  type="button"
+                  onClick={() => setAddFriendsOpen(true)}
+                  className="h-10 px-3.5 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Add Friends</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setEnlargedTarget(null);
+                  void handleEndOrDecline('ended');
+                }}
+                className="h-10 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <PhoneOff className="w-4 h-4" />
+                <span>End</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {isFriendChat && onAddFriendsToCall ? (
+        <AddFriendsToCallModal
+          open={addFriendsOpen}
+          friends={friends}
+          existingUids={[currentUid, otherUid]}
+          busy={invitingFriends}
+          onClose={() => setAddFriendsOpen(false)}
+          onInvite={async (friendUids) => {
+            if (friendUids.length === 0) return;
+            setInvitingFriends(true);
+            try {
+              upgradedRef.current = true;
+              const keepVideoOn = !camOffRef.current;
+              await onAddFriendsToCall(friendUids, liveCall.mode, keepVideoOn, call.id);
+              cleanup();
+              setAddFriendsOpen(false);
+            } catch {
+              upgradedRef.current = false;
+              setError('Could not add friends to the call right now.');
+            } finally {
+              setInvitingFriends(false);
+            }
+          }}
+        />
       ) : null}
     </section>
   );
@@ -1493,6 +2179,15 @@ interface DirectChatViewProps {
   otherProfile?: PublicProfile | null;
   messages: ChatMessage[];
   activeCall: DirectCall | null;
+  friends?: FriendSummary[];
+  isFriendChat?: boolean;
+  onAddFriendsToCall?: (
+    friendUids: string[],
+    mode: 'audio' | 'video',
+    keepVideoOn: boolean,
+    directCallId: string
+  ) => Promise<void>;
+  onUpgradeToFriendCall?: (conferenceId: string, keepVideoOn: boolean) => void;
   autoAnswerCall?: { callId: string; withVideo: boolean } | null;
   onAutoAnswerHandled?: () => void;
   blockedUids: Set<string>;
@@ -1537,6 +2232,10 @@ export const DirectChatView: React.FC<DirectChatViewProps> = ({
   otherProfile,
   messages,
   activeCall,
+  friends = [],
+  isFriendChat = false,
+  onAddFriendsToCall,
+  onUpgradeToFriendCall,
   autoAnswerCall,
   onAutoAnswerHandled,
   blockedUids,
@@ -1698,9 +2397,17 @@ export const DirectChatView: React.FC<DirectChatViewProps> = ({
             chatId={chat.id}
             call={activeCall}
             currentUid={profile.uid}
+            currentName={profile.guestName}
+            currentThemeIndex={profile.themeIndex}
+            currentPhoto={profile.photoDataUrl}
+            otherUid={other.uid}
             otherName={other.guestName}
             otherThemeIndex={other.themeIndex}
             otherPhoto={other.photoDataUrl}
+            isFriendChat={isFriendChat}
+            friends={friends}
+            onAddFriendsToCall={onAddFriendsToCall}
+            onUpgradeToFriendCall={onUpgradeToFriendCall}
             autoAnswer={autoAnswerCall}
             onAutoAnswerHandled={onAutoAnswerHandled}
             expandedCall={expandedCall}

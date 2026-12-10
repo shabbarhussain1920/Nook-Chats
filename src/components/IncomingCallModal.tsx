@@ -3,6 +3,7 @@ import { Phone, PhoneIncoming, PhoneOff, Video, Volume2, VolumeX } from 'lucide-
 import { Avatar } from './Avatar';
 
 export interface IncomingCallAlert {
+  kind?: 'direct' | 'friendCall';
   chatId: string;
   callId: string;
   callerUid: string;
@@ -10,6 +11,7 @@ export interface IncomingCallAlert {
   callerThemeIndex: number;
   callerPhoto?: string;
   mode: 'audio' | 'video';
+  invitedCount?: number;
 }
 
 interface IncomingCallModalProps {
@@ -30,6 +32,7 @@ export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
   if (!incomingCall) return null;
 
   const isVideo = incomingCall.mode === 'video';
+  const isFriendGroup = incomingCall.kind === 'friendCall';
 
   return (
     <div
@@ -42,7 +45,15 @@ export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--nook-border)] bg-[var(--nook-primary-soft)]/50">
           <div className="flex items-center gap-2 text-xs font-bold text-[var(--nook-primary)]">
             <PhoneIncoming className="w-4 h-4 animate-bounce" />
-            <span>{isVideo ? 'Incoming 1-to-1 Video Call' : 'Incoming 1-to-1 Voice Call'}</span>
+            <span>
+              {isFriendGroup
+                ? isVideo
+                  ? 'Friends Video Call Invite'
+                  : 'Friends Voice Call Invite'
+                : isVideo
+                ? 'Incoming 1-to-1 Video Call'
+                : 'Incoming 1-to-1 Voice Call'}
+            </span>
           </div>
           <button
             type="button"
@@ -73,7 +84,11 @@ export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
               {incomingCall.callerName}
             </h3>
             <p className="text-xs text-[var(--nook-text-muted)]">
-              {isVideo
+              {isFriendGroup
+                ? `invited you to a friends ${isVideo ? 'video' : 'voice'} call${
+                    incomingCall.invitedCount ? ` (${incomingCall.invitedCount} friends)` : ''
+                  }`
+                : isVideo
                 ? 'is video calling you — join with video or audio only'
                 : 'is voice calling you on Nook'}
             </p>

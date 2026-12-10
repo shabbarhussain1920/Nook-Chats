@@ -147,7 +147,7 @@ service cloud.firestore {
 
     function isValidRoomMember(data, roomId, memberUid) {
       return data.keys().hasAll(['uid', 'roomId', 'guestName', 'themeIndex', 'isRegistered', 'isOnline', 'isTyping', 'inVideoStage', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'roomId', 'guestName', 'themeIndex', 'photoDataUrl', 'isRegistered', 'isOnline', 'isTyping', 'inVideoStage', 'lastReadAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'roomId', 'guestName', 'themeIndex', 'photoDataUrl', 'isRegistered', 'isOnline', 'isTyping', 'inVideoStage', 'stageMicMuted', 'stageCamOff', 'lastReadAt', 'updatedAt'])
         && data.uid == memberUid
         && data.roomId == roomId
         && isValidGuestName(data.guestName)
@@ -158,6 +158,8 @@ service cloud.firestore {
         && data.isOnline is bool
         && data.isTyping is bool
         && data.inVideoStage is bool
+        && (!('stageMicMuted' in data) || data.stageMicMuted is bool)
+        && (!('stageCamOff' in data) || data.stageCamOff is bool)
         && (!('lastReadAt' in data) || data.lastReadAt is timestamp)
         && data.updatedAt is timestamp;
     }
@@ -288,7 +290,7 @@ service cloud.firestore {
 
     function isValidDirectCall(data, chatId, callId) {
       return data.keys().hasAll(['id', 'chatId', 'callerUid', 'calleeUid', 'callerName', 'mode', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'chatId', 'callerUid', 'calleeUid', 'callerName', 'mode', 'status', 'offer', 'answer', 'callerCandidates', 'calleeCandidates', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'chatId', 'callerUid', 'calleeUid', 'callerName', 'mode', 'status', 'offer', 'answer', 'callerCandidates', 'calleeCandidates', 'callerMicMuted', 'calleeMicMuted', 'callerCamOff', 'calleeCamOff', 'conferenceId', 'createdAt', 'updatedAt'])
         && data.id == callId
         && data.chatId == chatId
         && isValidId(data.callerUid)
@@ -301,8 +303,60 @@ service cloud.firestore {
         && (!('answer' in data) || (data.answer is string && data.answer.size() <= 20000))
         && (!('callerCandidates' in data) || (data.callerCandidates is list && data.callerCandidates.size() <= 80 && (data.callerCandidates.size() == 0 || data.callerCandidates[0] is string)))
         && (!('calleeCandidates' in data) || (data.calleeCandidates is list && data.calleeCandidates.size() <= 80 && (data.calleeCandidates.size() == 0 || data.calleeCandidates[0] is string)))
+        && (!('callerMicMuted' in data) || data.callerMicMuted is bool)
+        && (!('calleeMicMuted' in data) || data.calleeMicMuted is bool)
+        && (!('callerCamOff' in data) || data.callerCamOff is bool)
+        && (!('calleeCamOff' in data) || data.calleeCamOff is bool)
+        && (!('conferenceId' in data) || isValidId(data.conferenceId))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendCall(data, callId) {
+      return data.keys().hasAll(['id', 'hostUid', 'hostName', 'mode', 'status', 'invitedUids', 'startedAtMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'hostUid', 'hostName', 'mode', 'status', 'invitedUids', 'originChatId', 'startedAtMs', 'createdAt', 'updatedAt'])
+        && data.id == callId
+        && isValidId(data.hostUid)
+        && isValidGuestName(data.hostName)
+        && data.mode in ['audio', 'video']
+        && data.status in ['active', 'ended']
+        && data.invitedUids is list
+        && data.invitedUids.size() >= 2
+        && data.invitedUids.size() <= 8
+        && data.invitedUids[0] is string
+        && data.hostUid in data.invitedUids
+        && (!('originChatId' in data) || isValidLongId(data.originChatId))
+        && data.startedAtMs is int
+        && data.startedAtMs > 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendCallParticipant(data, callId, participantUid) {
+      return data.keys().hasAll(['uid', 'callId', 'guestName', 'themeIndex', 'inCall', 'micMuted', 'camOff', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'callId', 'guestName', 'themeIndex', 'photoDataUrl', 'inCall', 'micMuted', 'camOff', 'declined', 'updatedAt'])
+        && data.uid == participantUid
+        && data.callId == callId
+        && isValidGuestName(data.guestName)
+        && isValidThemeIndex(data.themeIndex)
+        && (!('photoDataUrl' in data) || isValidPhotoUrl(data.photoDataUrl))
+        && data.inCall is bool
+        && data.micMuted is bool
+        && data.camOff is bool
+        && (!('declined' in data) || data.declined is bool)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendCallSignal(data, callId, signalId) {
+      return data.keys().hasAll(['id', 'callId', 'fromUid', 'toUid', 'kind', 'payload', 'createdAt'])
+        && data.keys().hasOnly(['id', 'callId', 'fromUid', 'toUid', 'kind', 'payload', 'createdAt'])
+        && data.id == signalId
+        && data.callId == callId
+        && data.fromUid == request.auth.uid
+        && isValidId(data.toUid)
+        && data.kind in ['offer', 'answer', 'ice']
+        && data.payload is string && data.payload.size() >= 1 && data.payload.size() <= 20000
+        && data.createdAt is timestamp;
     }
 
     function isValidFriendRequest(data, requestId) {
@@ -518,7 +572,7 @@ service cloud.firestore {
           && incoming().uid == existing().uid
           && incoming().roomId == existing().roomId
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'themeIndex', 'photoDataUrl', 'isRegistered', 'isOnline', 'isTyping', 'inVideoStage', 'lastReadAt', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'themeIndex', 'photoDataUrl', 'isRegistered', 'isOnline', 'isTyping', 'inVideoStage', 'stageMicMuted', 'stageCamOff', 'lastReadAt', 'updatedAt'])
           && exists(/databases/$(database)/documents/rooms/$(roomId));
         allow delete: if isSignedIn() && isValidId(roomId) && isValidId(memberUid) && (memberUid == request.auth.uid || isRoomHost(roomId) || isAdmin());
       }
@@ -699,9 +753,79 @@ service cloud.firestore {
           && incoming().calleeUid == existing().calleeUid
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answer', 'callerCandidates', 'calleeCandidates', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answer', 'callerCandidates', 'calleeCandidates', 'callerMicMuted', 'calleeMicMuted', 'callerCamOff', 'calleeCamOff', 'conferenceId', 'updatedAt']);
         allow delete: if isSignedIn() && isValidLongId(chatId) && isValidId(callId)
           && (request.auth.uid == existing().callerUid || request.auth.uid == existing().calleeUid || isAdmin());
+      }
+    }
+
+    match /friendCalls/{callId} {
+      allow get: if isSignedIn() && isValidId(callId)
+        && (resource == null || request.auth.uid in existing().invitedUids);
+      allow list: if isSignedIn() && request.auth.uid in existing().invitedUids;
+      allow create: if isRegisteredUser()
+        && isValidId(callId)
+        && isValidFriendCall(incoming(), callId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isRegisteredUser()
+        && isValidId(callId)
+        && isValidFriendCall(incoming(), callId)
+        && request.auth.uid in existing().invitedUids
+        && existing().status == 'active'
+        && incoming().id == existing().id
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().invitedUids.hasAll(existing().invitedUids)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['invitedUids', 'status', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(callId) && (existing().hostUid == request.auth.uid || isAdmin());
+
+      match /participants/{participantUid} {
+        allow get: if isSignedIn() && isValidId(callId) && isValidId(participantUid)
+          && request.auth.uid in get(/databases/$(database)/documents/friendCalls/$(callId)).data.invitedUids;
+        allow list: if isSignedIn() && isValidId(callId)
+          && existing().callId == callId
+          && request.auth.uid in get(/databases/$(database)/documents/friendCalls/$(callId)).data.invitedUids;
+        allow create: if isRegisteredUser()
+          && isValidId(callId)
+          && isValidId(participantUid)
+          && participantUid == request.auth.uid
+          && isValidFriendCallParticipant(incoming(), callId, participantUid)
+          && incoming().updatedAt == request.time
+          && request.auth.uid in get(/databases/$(database)/documents/friendCalls/$(callId)).data.invitedUids;
+        allow update: if isRegisteredUser()
+          && isValidId(callId)
+          && isValidId(participantUid)
+          && participantUid == request.auth.uid
+          && isValidFriendCallParticipant(incoming(), callId, participantUid)
+          && incoming().uid == existing().uid
+          && incoming().callId == existing().callId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'themeIndex', 'photoDataUrl', 'inCall', 'micMuted', 'camOff', 'declined', 'updatedAt'])
+          && request.auth.uid in get(/databases/$(database)/documents/friendCalls/$(callId)).data.invitedUids;
+        allow delete: if isSignedIn() && isValidId(callId) && isValidId(participantUid)
+          && (participantUid == request.auth.uid || isAdmin());
+      }
+
+      match /signals/{signalId} {
+        allow get: if isSignedIn() && isValidId(callId) && isValidId(signalId)
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+        allow list: if isSignedIn() && isValidId(callId)
+          && existing().callId == callId
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+        allow create: if isRegisteredUser()
+          && isValidId(callId)
+          && isValidId(signalId)
+          && isValidFriendCallSignal(incoming(), callId, signalId)
+          && incoming().createdAt == request.time
+          && request.auth.uid in get(/databases/$(database)/documents/friendCalls/$(callId)).data.invitedUids
+          && incoming().toUid in get(/databases/$(database)/documents/friendCalls/$(callId)).data.invitedUids;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(callId) && isValidId(signalId)
+          && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid || isAdmin());
       }
     }
 

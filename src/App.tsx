@@ -34,6 +34,7 @@ import {
   FriendSummary,
   FriendsChatsList,
 } from './components/DirectChatViews';
+import { FriendCallPanel } from './components/FriendCallPanel';
 import { IncomingCallAlert, IncomingCallModal } from './components/IncomingCallModal';
 import { JoinConfirmModal, JoinConfirmPayload } from './components/JoinConfirmModal';
 import { ComplianceAgreementModal, LegalCenterModal } from './components/LegalModals';
@@ -64,6 +65,7 @@ import {
   CustomSticker,
   DirectCall,
   DirectChat,
+  FriendCall,
   FriendRequest,
   MessageType,
   PrivateAccount,
@@ -196,6 +198,10 @@ export default function App() {
   const [directChats, setDirectChats] = useState<DirectChat[]>([]);
   const [directMessages, setDirectMessages] = useState<ChatMessage[]>([]);
   const [activeDirectCall, setActiveDirectCall] = useState<DirectCall | null>(null);
+  const [friendCalls, setFriendCalls] = useState<FriendCall[]>([]);
+  const [activeFriendCallId, setActiveFriendCallId] = useState<string | null>(null);
+  const [activeFriendCallFallback, setActiveFriendCallFallback] = useState<FriendCall | null>(null);
+  const [activeFriendCallVideo, setActiveFriendCallVideo] = useState<boolean>(true);
   const [autoAnswerCall, setAutoAnswerCall] = useState<{ callId: string; withVideo: boolean } | null>(null);
   const [ringtoneMuted, setRingtoneMuted] = useState(false);
   const [dismissedCallIds, setDismissedCallIds] = useState<Set<string>>(() => new Set());
@@ -644,6 +650,21 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests')
     );
 
+    // Multi-friend conference calls where current user is invited
+    const unsubFriendCalls = onSnapshot(
+      query(collection(db, 'friendCalls'), where('invitedUids', 'array-contains', uid)),
+      (snap) => {
+        const active = snap.docs
+          .map((d) => d.data() as FriendCall)
+          .filter((fc) => fc.status === 'active');
+        active.sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0));
+        setFriendCalls(active);
+      },
+      () => {
+        // Ignore if not registered or no active friend calls
+      }
+    );
+
     // Reports (if Global Admin -> all; else rooms where user is host)
     const reportsQuery = isGlobalAdmin
       ? collection(db, 'reports')
@@ -670,6 +691,7 @@ export default function App() {
       unsubDirect();
       unsubProfiles();
       unsubFriends();
+      unsubFriendCalls();
       unsubReports();
     };
   }, [firebaseUser, profile?.uid, isGlobalAdmin]);
@@ -1935,7 +1957,15 @@ export default function App() {
     );
   }, [friendRequests, firebaseUser?.uid, profile?.isRegistered, profilesByUid, blockedUids]);
 
-  // Global Incoming 1-to-1 Call Alert across ALL screens (Hub, Rooms, other chats, etc.)
+  const currentActiveFriendCall = useMemo<FriendCall | null>(() => {
+    if (!activeFriendCallId) return null;
+    return (
+      friendCalls.find((fc) => fc.id === activeFriendCallId) ||
+      (activeFriendCallFallback?.id === activeFriendCallId ? activeFriendCallFallback : null)
+    );
+  }, [activeFriendCallId, friendCalls, activeFriendCallFallback]);
+
+  // Global Incoming Call Alert across ALL screens (1-to-1 calls + Multi-Friend Call Invites)
   const incomingCallAlert = useMemo<IncomingCallAlert | null>(() => {
     const uid = firebaseUser?.uid;
     if (!uid) return null;
@@ -1953,6 +1983,7 @@ export default function App() {
       const isReqCaller = chat.requesterUid === ac.callerUid;
       const liveCaller = profilesByUid.get(ac.callerUid);
       return {
+        kind: 'direct',
         chatId: chat.id,
         callId: ac.callId,
         callerUid: ac.callerUid,
@@ -1966,10 +1997,46 @@ export default function App() {
         mode: ac.mode,
       };
     }
-    return null;
-  }, [directChats, firebaseUser?.uid, blockedUids, dismissedCallIds, autoAnswerCall, profilesByUid]);
 
-  // Play incoming ringtone + update tab title whenever an incoming 1-to-1 call is ringing
+    // Multi-friend call invites (strictly for registered users)
+    if (profile?.isRegistered) {
+      for (const fc of friendCalls) {
+        if (fc.status !== 'active') continue;
+        if (fc.hostUid === uid) continue;
+        if (activeFriendCallId === fc.id) continue;
+        if (blockedUids.has(fc.hostUid)) continue;
+        if (dismissedCallIds.has(fc.id)) continue;
+        if (now - fc.startedAtMs > 15 * 60_000) continue;
+
+        const liveHost = profilesByUid.get(fc.hostUid);
+        return {
+          kind: 'friendCall',
+          chatId: fc.originChatId || '',
+          callId: fc.id,
+          callerUid: fc.hostUid,
+          callerName: liveHost?.guestName || fc.hostName,
+          callerThemeIndex: liveHost?.themeIndex ?? 0,
+          callerPhoto: liveHost?.photoDataUrl,
+          mode: fc.mode,
+          invitedCount: fc.invitedUids.length,
+        };
+      }
+    }
+
+    return null;
+  }, [
+    directChats,
+    friendCalls,
+    firebaseUser?.uid,
+    profile?.isRegistered,
+    activeFriendCallId,
+    blockedUids,
+    dismissedCallIds,
+    autoAnswerCall,
+    profilesByUid,
+  ]);
+
+  // Play incoming ringtone + update tab title whenever an incoming call is ringing
   useEffect(() => {
     if (!incomingCallAlert) return;
     const prevTitle = document.title;
@@ -2009,12 +2076,24 @@ export default function App() {
     if (!incomingCallAlert) return;
     const alert = incomingCallAlert;
     setRingtoneMuted(false);
-    localPendingCallIdRef.current = alert.callId;
-    setAutoAnswerCall({ callId: alert.callId, withVideo });
     setInboxOpen(false);
     setRoomsDrawerOpen(false);
     setSelectedPerson(null);
     setProfileModalState({ open: false, tab: 'profile' });
+
+    if (alert.kind === 'friendCall') {
+      setActiveDirectCall(null);
+      localPendingCallIdRef.current = null;
+      setAutoAnswerCall(null);
+      const match = friendCalls.find((fc) => fc.id === alert.callId) || null;
+      setActiveFriendCallFallback(match);
+      setActiveFriendCallVideo(withVideo);
+      setActiveFriendCallId(alert.callId);
+      return;
+    }
+
+    localPendingCallIdRef.current = alert.callId;
+    setAutoAnswerCall({ callId: alert.callId, withVideo });
     navigateToView({ kind: 'direct', chatId: alert.chatId });
 
     // Preload the call doc immediately so DirectCallPanel answers without waiting for collection snapshot
@@ -2033,6 +2112,29 @@ export default function App() {
     const alert = incomingCallAlert;
     setDismissedCallIds((prev) => new Set(prev).add(alert.callId));
     setRingtoneMuted(false);
+
+    if (alert.kind === 'friendCall') {
+      if (firebaseUser && profile) {
+        await setDoc(
+          doc(db, 'friendCalls', alert.callId, 'participants', firebaseUser.uid),
+          {
+            uid: firebaseUser.uid,
+            callId: alert.callId,
+            guestName: profile.guestName,
+            themeIndex: profile.themeIndex,
+            ...(profile.photoDataUrl ? { photoDataUrl: profile.photoDataUrl } : {}),
+            inCall: false,
+            micMuted: true,
+            camOff: true,
+            declined: true,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
+      return;
+    }
+
     await Promise.all([
       updateDoc(doc(db, 'directChats', alert.chatId, 'calls', alert.callId), {
         status: 'declined',
@@ -2043,6 +2145,89 @@ export default function App() {
         updatedAt: serverTimestamp(),
       }).catch(() => {}),
     ]);
+  };
+
+  const handleAddFriendsToDirectCall = async (
+    chatId: string,
+    otherUid: string,
+    friendUids: string[],
+    mode: 'audio' | 'video',
+    keepVideoOn: boolean,
+    directCallId: string
+  ) => {
+    if (!firebaseUser || !profile?.isRegistered) return;
+    const allowedFriendSet = new Set(friendsList.map((f) => f.uid));
+    const validInvited = friendUids.filter((id) => allowedFriendSet.has(id));
+    if (validInvited.length === 0) return;
+
+    const fcId = `fc_${Date.now()}`;
+    const invitedUids = Array.from(new Set([firebaseUser.uid, otherUid, ...validInvited])).slice(
+      0,
+      8
+    );
+    const nowMs = Date.now();
+
+    const newFriendCall: FriendCall = {
+      id: fcId,
+      hostUid: firebaseUser.uid,
+      hostName: profile.guestName,
+      mode,
+      status: 'active',
+      invitedUids,
+      originChatId: chatId,
+      startedAtMs: nowMs,
+    };
+
+    await setDoc(doc(db, 'friendCalls', fcId), {
+      ...newFriendCall,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await Promise.all([
+      updateDoc(doc(db, 'directChats', chatId, 'calls', directCallId), {
+        conferenceId: fcId,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {}),
+      updateDoc(doc(db, 'directChats', chatId), {
+        activeCall: null,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {}),
+    ]);
+
+    localPendingCallIdRef.current = null;
+    setAutoAnswerCall(null);
+    setActiveDirectCall(null);
+    setActiveFriendCallFallback(newFriendCall);
+    setActiveFriendCallVideo(keepVideoOn);
+    setActiveFriendCallId(fcId);
+    showToast(
+      validInvited.length === 1
+        ? 'Invited your friend to join the call!'
+        : `Invited ${validInvited.length} friends to join the call!`
+    );
+  };
+
+  const handleUpgradeToFriendCall = async (conferenceId: string, keepVideoOn: boolean) => {
+    localPendingCallIdRef.current = null;
+    setAutoAnswerCall(null);
+    setActiveDirectCall(null);
+
+    let match = friendCalls.find((fc) => fc.id === conferenceId) || null;
+    if (!match) {
+      try {
+        const snap = await getDoc(doc(db, 'friendCalls', conferenceId));
+        if (snap.exists()) {
+          match = snap.data() as FriendCall;
+        }
+      } catch {
+        // Listener will populate it shortly
+      }
+    }
+    setActiveFriendCallFallback(match);
+    setActiveFriendCallVideo(keepVideoOn);
+    setActiveFriendCallId(conferenceId);
+    showToast('More friends were added to your call!');
   };
 
   // Keep public friendCount synced on the user's own PublicProfile (only the count is public, never the list)
@@ -2409,6 +2594,34 @@ export default function App() {
               otherProfile={activeDirectOtherProfile}
               messages={directMessages}
               activeCall={activeDirectCall}
+              friends={friendsList}
+              isFriendChat={Boolean(
+                profile.isRegistered &&
+                  friendsList.some(
+                    (f) =>
+                      f.uid ===
+                      (activeDirectChat.requesterUid === firebaseUser.uid
+                        ? activeDirectChat.recipientUid
+                        : activeDirectChat.requesterUid)
+                  )
+              )}
+              onAddFriendsToCall={(friendUids, mode, keepVideoOn, directCallId) => {
+                const otherUid =
+                  activeDirectChat.requesterUid === firebaseUser.uid
+                    ? activeDirectChat.recipientUid
+                    : activeDirectChat.requesterUid;
+                return handleAddFriendsToDirectCall(
+                  activeDirectChat.id,
+                  otherUid,
+                  friendUids,
+                  mode,
+                  keepVideoOn,
+                  directCallId
+                );
+              }}
+              onUpgradeToFriendCall={(conferenceId, keepVideoOn) =>
+                void handleUpgradeToFriendCall(conferenceId, keepVideoOn)
+              }
               autoAnswerCall={autoAnswerCall}
               onAutoAnswerHandled={() => setAutoAnswerCall(null)}
               blockedUids={blockedUids}
@@ -2589,7 +2802,7 @@ export default function App() {
         onCreateRoom={handleCreateRoom}
       />
 
-      {/* Global On-Screen Incoming 1-to-1 Call Popup + Ringtone */}
+      {/* Global On-Screen Incoming Call Popup + Ringtone (1-to-1 & Friends Call Invites) */}
       <IncomingCallModal
         incomingCall={incomingCallAlert}
         ringtoneMuted={ringtoneMuted}
@@ -2597,6 +2810,27 @@ export default function App() {
         onAnswer={(withVideo) => void handleAnswerIncomingPopup(withVideo)}
         onDecline={() => void handleDeclineIncomingPopup()}
       />
+
+      {/* Multi-Friend Call Panel (Friends-Only Spacious Video/Voice Call) */}
+      {currentActiveFriendCall && profile.isRegistered ? (
+        <FriendCallPanel
+          key={currentActiveFriendCall.id}
+          call={currentActiveFriendCall}
+          currentUid={firebaseUser.uid}
+          currentName={profile.guestName}
+          currentThemeIndex={profile.themeIndex}
+          currentPhoto={profile.photoDataUrl}
+          initialVideoEnabled={activeFriendCallVideo}
+          friends={friendsList}
+          profilesByUid={profilesByUid}
+          onLeave={() => {
+            setDismissedCallIds((prev) => new Set(prev).add(currentActiveFriendCall.id));
+            setActiveFriendCallId(null);
+            setActiveFriendCallFallback(null);
+          }}
+          onToast={showToast}
+        />
+      ) : null}
 
       {/* Direct Chats & Friends Inbox Modal */}
       <DirectInboxModal

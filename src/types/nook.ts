@@ -77,6 +77,8 @@ export interface RoomMember {
   isOnline: boolean;
   isTyping: boolean;
   inVideoStage: boolean;
+  stageMicMuted?: boolean;
+  stageCamOff?: boolean;
   lastReadAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -173,8 +175,49 @@ export interface DirectCall {
   answer?: string;
   callerCandidates?: string[];
   calleeCandidates?: string[];
+  callerMicMuted?: boolean;
+  calleeMicMuted?: boolean;
+  callerCamOff?: boolean;
+  calleeCamOff?: boolean;
+  conferenceId?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export interface FriendCall {
+  id: string;
+  hostUid: string;
+  hostName: string;
+  mode: 'audio' | 'video';
+  status: 'active' | 'ended';
+  invitedUids: string[];
+  originChatId?: string;
+  startedAtMs: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface FriendCallParticipant {
+  uid: string;
+  callId: string;
+  guestName: string;
+  themeIndex: number;
+  photoDataUrl?: string;
+  inCall: boolean;
+  micMuted: boolean;
+  camOff: boolean;
+  declined?: boolean;
+  updatedAt?: Timestamp;
+}
+
+export interface FriendCallSignal {
+  id: string;
+  callId: string;
+  fromUid: string;
+  toUid: string;
+  kind: 'offer' | 'answer' | 'ice';
+  payload: string;
+  createdAt?: Timestamp;
 }
 
 export interface FriendRequest {
