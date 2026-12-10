@@ -1837,7 +1837,17 @@ export default function App() {
     if (payload.mediaUrl !== undefined) msgDoc.mediaUrl = payload.mediaUrl;
     if (payload.mediaDurationSec !== undefined) msgDoc.mediaDurationSec = payload.mediaDurationSec;
     if (payload.gifId !== undefined) msgDoc.gifId = payload.gifId;
-    if (payload.sticker !== undefined) msgDoc.sticker = payload.sticker;
+    if (payload.sticker !== undefined) {
+      const cleanSticker: Record<string, unknown> = {
+        kind: payload.sticker.kind,
+        shape: payload.sticker.shape,
+      };
+      if (payload.sticker.id) cleanSticker.id = payload.sticker.id;
+      if (payload.sticker.label !== undefined) cleanSticker.label = payload.sticker.label;
+      if (payload.sticker.colorHex) cleanSticker.colorHex = payload.sticker.colorHex;
+      if (payload.sticker.imageDataUrl) cleanSticker.imageDataUrl = payload.sticker.imageDataUrl;
+      msgDoc.sticker = cleanSticker;
+    }
     if (payload.replyTo !== undefined) msgDoc.replyTo = payload.replyTo;
     if (participants) msgDoc.participants = participants;
 
@@ -3112,13 +3122,20 @@ export default function App() {
                 onMuteUser={(p) => setMuteTarget(p)}
                 onCreateCustomSticker={async (data) => {
                   const stkId = `stk_${Date.now()}`;
-                  await setDoc(doc(db, 'users', firebaseUser.uid, 'stickers', stkId), {
+                  const stickerDoc: Record<string, unknown> = {
                     id: stkId,
                     uid: firebaseUser.uid,
-                    ...data,
+                    kind: data.kind,
+                    shape: data.shape,
+                    label: data.label,
+                    colorHex: data.colorHex,
                     expiresAt: makeExpires24h(),
                     createdAt: serverTimestamp(),
-                  });
+                  };
+                  if (data.kind === 'photo' && data.imageDataUrl) {
+                    stickerDoc.imageDataUrl = data.imageDataUrl;
+                  }
+                  await setDoc(doc(db, 'users', firebaseUser.uid, 'stickers', stkId), stickerDoc);
                 }}
                 onDeleteCustomSticker={async (id) => {
                   await deleteDoc(doc(db, 'users', firebaseUser.uid, 'stickers', id));
@@ -3218,13 +3235,20 @@ export default function App() {
               }
               onCreateCustomSticker={async (data) => {
                 const stkId = `stk_${Date.now()}`;
-                await setDoc(doc(db, 'users', firebaseUser.uid, 'stickers', stkId), {
+                const stickerDoc: Record<string, unknown> = {
                   id: stkId,
                   uid: firebaseUser.uid,
-                  ...data,
+                  kind: data.kind,
+                  shape: data.shape,
+                  label: data.label,
+                  colorHex: data.colorHex,
                   expiresAt: makeExpires24h(),
                   createdAt: serverTimestamp(),
-                });
+                };
+                if (data.kind === 'photo' && data.imageDataUrl) {
+                  stickerDoc.imageDataUrl = data.imageDataUrl;
+                }
+                await setDoc(doc(db, 'users', firebaseUser.uid, 'stickers', stkId), stickerDoc);
               }}
               onDeleteCustomSticker={async (id) => {
                 await deleteDoc(doc(db, 'users', firebaseUser.uid, 'stickers', id));

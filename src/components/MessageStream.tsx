@@ -1,17 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Ban,
   Camera,
   Check,
   CheckCheck,
+  Copy,
   CornerUpLeft,
   Flag,
   ImagePlus,
   Mic,
   MoreHorizontal,
+  MoreVertical,
   Paperclip,
   Pause,
   Play,
+  Plus,
   Send,
   Shield,
   Smile,
@@ -22,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { BUILTIN_GIFS } from '../constants/rooms';
-import { GLOBAL_ADMIN_EMAIL, QUICK_REACTIONS } from '../constants/themes';
+import { GLOBAL_ADMIN_EMAIL, MORE_REACTIONS, QUICK_REACTIONS } from '../constants/themes';
 import {
   ChatMessage,
   CustomSticker,
@@ -44,7 +48,7 @@ import { formatRemainingTime } from '../utils/names';
 import { Avatar } from './Avatar';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { ImageLightboxModal, VideoPlayerModal } from './MessageModals';
-import { StickerGraphic, StickersGifsModal } from './StickersGifsModal';
+import { PickerTab, StickerGraphic, StickersGifsModal } from './StickersGifsModal';
 import { VoiceMessageBubble } from './VoiceMessageBubble';
 
 interface MessageStreamProps {
@@ -132,6 +136,88 @@ function highlightText(text: string, query: string): React.ReactNode {
   );
 }
 
+function getMessageCopyText(msg: ChatMessage): string {
+  if (msg.text && msg.text.trim()) return msg.text.trim();
+  if (msg.type === 'sticker' && msg.sticker?.label) return msg.sticker.label;
+  if (msg.type === 'gif' && msg.gifId) {
+    const gif = BUILTIN_GIFS.find((g) => g.id === msg.gifId);
+    return gif ? `${gif.emoji} ${gif.caption}` : '[GIF]';
+  }
+  if (msg.type === 'audio') {
+    return `Voice message (${formatAudioClock(msg.mediaDurationSec || 1)})`;
+  }
+  if (msg.type === 'photo') return '[Photo]';
+  if (msg.type === 'video') return '[Video]';
+  return '';
+}
+
+async function copyTextToSystemClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below for restricted iframe permissions
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function splitGraphemes(text: string): string[] {
+  try {
+    if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+      const SegmenterCtor = (
+        Intl as unknown as {
+          Segmenter: new (
+            locales?: string,
+            options?: { granularity: string }
+          ) => { segment: (input: string) => Iterable<{ segment: string }> };
+        }
+      ).Segmenter;
+      return Array.from(
+        new SegmenterCtor(undefined, { granularity: 'grapheme' }).segment(text),
+        (seg) => seg.segment
+      );
+    }
+  } catch {
+    // Fall back to Unicode code points
+  }
+  return Array.from(text);
+}
+
+function removeLastGrapheme(text: string): string {
+  if (!text) return '';
+  const parts = splitGraphemes(text);
+  parts.pop();
+  return parts.join('');
+}
+
+const SINGLE_EMOJI_GRAPHEME_RE =
+  /^(?:(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2})(?:\uFE0F|\u200D(?:\p{Extended_Pictographic}|\p{Emoji_Component})|\p{Emoji_Modifier})*|[#*0-9]\uFE0F?\u20E3)$/u;
+
+function isSingleEmojiMessage(text?: string): boolean {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return false;
+  const graphemes = splitGraphemes(trimmed);
+  if (graphemes.length !== 1) return false;
+  return SINGLE_EMOJI_GRAPHEME_RE.test(graphemes[0]);
+}
+
 export const MessageStream: React.FC<MessageStreamProps> = ({
   messages,
   currentUid,
@@ -161,11 +247,17 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
 }) => {
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<ReplyPayload | null>(null);
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [reactionPlacement, setReactionPlacement] = useState<'above' | 'below'>('above');
+  const [showMoreEmojis, setShowMoreEmojis] = useState(false);
+  const [selectionMoreOpen, setSelectionMoreOpen] = useState(false);
+  const [streamNotice, setStreamNotice] = useState<string | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
 
   const [stickersOpen, setStickersOpen] = useState(false);
+  const [pickerInitialTab, setPickerInitialTab] = useState<PickerTab>('emojis');
   const [cameraOpen, setCameraOpen] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [videoModal, setVideoModal] = useState<{ url: string; senderName: string } | null>(null);
@@ -183,12 +275,19 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   const [canPauseAudio, setCanPauseAudio] = useState(false);
 
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  const openMenuRef = useRef<HTMLDivElement | null>(null);
+  const reactionTrayRef = useRef<HTMLDivElement | null>(null);
+  const selectionMoreRef = useRef<HTMLDivElement | null>(null);
   const attachMenuRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const hasScrolledInitiallyRef = useRef(false);
   const typingTimeoutRef = useRef<number | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
+  const streamNoticeTimerRef = useRef<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordStreamRef = useRef<MediaStream | null>(null);
@@ -207,6 +306,16 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   replyToRef.current = replyTo;
 
   const canModerate = isGlobalAdmin || (Boolean(roomHostUid) && roomHostUid === currentUid);
+
+  const flashStreamNotice = (text: string) => {
+    setStreamNotice(text);
+    if (streamNoticeTimerRef.current) {
+      window.clearTimeout(streamNoticeTimerRef.current);
+    }
+    streamNoticeTimerRef.current = window.setTimeout(() => {
+      setStreamNotice(null);
+    }, 2200);
+  };
 
   // Live countdown tick when muted
   useEffect(() => {
@@ -232,6 +341,181 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     });
   }, [messages, blockedUids, searchQuery, showSystemNotices, nowMs]);
 
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedMessages = useMemo(
+    () => visibleMessages.filter((m) => m.type !== 'system' && selectedIdSet.has(m.id)),
+    [visibleMessages, selectedIdSet]
+  );
+  const isSelectionMode = selectedMessages.length > 0;
+  const singleSelectedMessage = selectedMessages.length === 1 ? selectedMessages[0] : null;
+  const deletableSelectedMessages = useMemo(
+    () =>
+      selectedMessages.filter(
+        (m) => m.senderUid === currentUid || (isRoomMode && canModerate)
+      ),
+    [selectedMessages, currentUid, isRoomMode, canModerate]
+  );
+
+  const clearSelection = () => {
+    setSelectedIds([]);
+    setShowMoreEmojis(false);
+    setSelectionMoreOpen(false);
+  };
+
+  const computeReactionPlacement = (el: HTMLElement | null) => {
+    if (!el || !scrollContainerRef.current) {
+      setReactionPlacement('above');
+      return;
+    }
+    const bubbleRect = el.getBoundingClientRect();
+    const containerRect = scrollContainerRef.current.getBoundingClientRect();
+    const spaceAbove = bubbleRect.top - containerRect.top;
+    setReactionPlacement(spaceAbove < 92 ? 'below' : 'above');
+  };
+
+  const enterSelectionForMessage = (msgId: string, anchorEl: HTMLElement | null) => {
+    computeReactionPlacement(anchorEl);
+    setSelectedIds([msgId]);
+    setShowMoreEmojis(false);
+    setSelectionMoreOpen(false);
+    setAttachMenuOpen(false);
+  };
+
+  const toggleMessageSelection = (msgId: string, anchorEl: HTMLElement | null) => {
+    setSelectionMoreOpen(false);
+    setShowMoreEmojis(false);
+    setSelectedIds((prev) => {
+      const exists = prev.includes(msgId);
+      const next = exists ? prev.filter((id) => id !== msgId) : [...prev, msgId];
+      if (next.length === 1) {
+        computeReactionPlacement(anchorEl);
+      }
+      return next;
+    });
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartPosRef.current = null;
+  };
+
+  const startLongPress = (
+    e: React.PointerEvent<HTMLElement>,
+    msgId: string
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    cancelLongPress();
+    const targetEl = e.currentTarget;
+    longPressStartPosRef.current = { x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressTriggeredRef.current = true;
+      window.setTimeout(() => {
+        longPressTriggeredRef.current = false;
+      }, 220);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(16);
+        } catch {
+          // Ignore unsupported vibrate
+        }
+      }
+      if (isSelectionMode) {
+        toggleMessageSelection(msgId, targetEl);
+      } else {
+        enterSelectionForMessage(msgId, targetEl);
+      }
+    }, 400);
+  };
+
+  const handleLongPressMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (!longPressStartPosRef.current || !longPressTimerRef.current) return;
+    const dx = Math.abs(e.clientX - longPressStartPosRef.current.x);
+    const dy = Math.abs(e.clientY - longPressStartPosRef.current.y);
+    if (dx > 12 || dy > 12) {
+      cancelLongPress();
+    }
+  };
+
+  const handleReplyToMessage = (msg: ChatMessage) => {
+    setReplyTo({
+      id: msg.id,
+      senderName: msg.senderName,
+      text: (
+        msg.text ||
+        (msg.type === 'audio'
+          ? `Voice message (${formatAudioClock(msg.mediaDurationSec || 1)})`
+          : msg.type === 'photo'
+          ? 'Photo'
+          : msg.type === 'video'
+          ? 'Video'
+          : msg.type === 'sticker' && msg.sticker?.label
+          ? msg.sticker.label
+          : `[${msg.type}]`)
+      ).slice(0, 150),
+      type: msg.type,
+    });
+    clearSelection();
+    window.requestAnimationFrame(() => composerRef.current?.focus());
+  };
+
+  const buildSelectedCopyPayload = (): string => {
+    if (selectedMessages.length === 0) return '';
+    if (selectedMessages.length === 1) {
+      return getMessageCopyText(selectedMessages[0]);
+    }
+    const uniqueSenders = new Set(selectedMessages.map((m) => m.senderUid));
+    return selectedMessages
+      .map((m) => {
+        const body = getMessageCopyText(m);
+        if (!body) return '';
+        return uniqueSenders.size > 1 ? `${m.senderName}: ${body}` : body;
+      })
+      .filter(Boolean)
+      .join('\n');
+  };
+
+  const handleCopySelected = async () => {
+    const text = buildSelectedCopyPayload();
+    if (!text) {
+      flashStreamNotice('No text to copy');
+      clearSelection();
+      return;
+    }
+    await copyTextToSystemClipboard(text);
+    const count = selectedMessages.length;
+    clearSelection();
+    flashStreamNotice(count > 1 ? `Copied ${count} messages` : 'Message copied');
+  };
+
+  const handleDeleteSelected = async () => {
+    const targets = [...deletableSelectedMessages];
+    if (targets.length === 0) return;
+    clearSelection();
+    for (const msg of targets) {
+      await onDeleteMessage(msg);
+    }
+    flashStreamNotice(
+      targets.length > 1 ? `Deleted ${targets.length} messages` : 'Message deleted'
+    );
+  };
+
+  const scrollToMessageById = (targetId: string) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const node = container.querySelector(`[data-message-id="${targetId}"]`) as HTMLElement | null;
+    if (!node) return;
+    node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMsgId(targetId);
+    if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMsgId(null);
+    }, 1500);
+  };
+
   useEffect(() => {
     if (!searchQuery.trim()) {
       const behavior: ScrollBehavior = hasScrolledInitiallyRef.current ? 'smooth' : 'auto';
@@ -242,20 +526,24 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     }
   }, [visibleMessages.length, searchQuery]);
 
-  // Keep opened message actions popover visible below the message and dismiss on Escape or outside click
+  // Dismiss WhatsApp selection / reaction tray on Escape or outside dropdown click
   useEffect(() => {
-    if (!openMenuId) return;
+    if (!isSelectionMode) return;
     const rafId = window.requestAnimationFrame(() => {
-      openMenuRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      reactionTrayRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenuId(null);
+      if (e.key === 'Escape') {
+        clearSelection();
+      }
     };
     const handleMouseDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (openMenuRef.current?.contains(target)) return;
-      if (target?.closest('[data-message-menu-trigger="true"]')) return;
-      setOpenMenuId(null);
+      if (selectionMoreOpen && selectionMoreRef.current && !selectionMoreRef.current.contains(target)) {
+        if (!target?.closest('[data-selection-more-trigger="true"]')) {
+          setSelectionMoreOpen(false);
+        }
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     document.addEventListener('mousedown', handleMouseDown);
@@ -264,7 +552,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('mousedown', handleMouseDown);
     };
-  }, [openMenuId]);
+  }, [isSelectionMode, selectionMoreOpen]);
 
   // Dismiss WhatsApp attachment tray on Escape or outside click
   useEffect(() => {
@@ -340,9 +628,12 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Cleanup active recording if user leaves the chat
+  // Cleanup active recording & timers if user leaves the chat
   useEffect(() => {
     return () => {
+      cancelLongPress();
+      if (streamNoticeTimerRef.current) window.clearTimeout(streamNoticeTimerRef.current);
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
       recordActionRef.current = 'cancel';
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         try {
@@ -615,13 +906,15 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         <div className="space-y-1.5">
           <button
             type="button"
-            onClick={() =>
+            onClick={(e) => {
+              if (isSelectionMode || longPressTriggeredRef.current) return;
+              e.stopPropagation();
               setImageModal({
                 url: msg.mediaUrl!,
                 senderName: msg.senderName,
                 caption: msg.text,
-              })
-            }
+              });
+            }}
             className="block rounded-2xl overflow-hidden border border-black/10 cursor-zoom-in group"
             title="Click to view full size"
           >
@@ -629,6 +922,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
               src={msg.mediaUrl}
               alt="Shared photo"
               referrerPolicy="no-referrer"
+              draggable={false}
               className="w-full max-w-[280px] sm:max-w-[400px] lg:max-w-[440px] max-h-[360px] object-cover group-hover:opacity-95 transition-opacity"
             />
           </button>
@@ -641,7 +935,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       return (
         <button
           type="button"
-          onClick={() => setVideoModal({ url: msg.mediaUrl!, senderName: msg.senderName })}
+          onClick={(e) => {
+            if (isSelectionMode || longPressTriggeredRef.current) return;
+            e.stopPropagation();
+            setVideoModal({ url: msg.mediaUrl!, senderName: msg.senderName });
+          }}
           className="relative group rounded-2xl overflow-hidden w-[250px] sm:w-[340px] lg:w-[380px] aspect-video bg-black flex items-center justify-center border border-black/15 cursor-pointer"
         >
           <video
@@ -704,6 +1002,18 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       return <StickerGraphic sticker={msg.sticker} />;
     }
 
+    if (isSingleEmojiMessage(msg.text)) {
+      return (
+        <p
+          className={`text-5xl sm:text-6xl leading-none py-1 select-none ${
+            isSelf ? 'text-right' : 'text-left'
+          }`}
+        >
+          {highlightText((msg.text || '').trim(), searchQuery)}
+        </p>
+      );
+    }
+
     return (
       <p
         className={`text-[15px] leading-relaxed whitespace-pre-wrap break-words ${
@@ -716,15 +1026,161 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 min-w-0">
+    <div className="flex-1 flex flex-col min-h-0 min-w-0 relative">
+      {/* WhatsApp-Style Top Selection Action Bar (Reply, Copy, Paste, Delete, More) */}
+      {isSelectionMode ? (
+        <div
+          className="relative z-40 border-b border-[var(--nook-primary)]/25 bg-[var(--nook-surface)] px-2.5 sm:px-5 py-2 flex items-center justify-between gap-2 shrink-0 shadow-xs animate-whatsapp-pop"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={clearSelection}
+              className="w-8 h-8 rounded-full inline-flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer shrink-0"
+              title="Cancel selection"
+              aria-label="Cancel selection"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <span className="font-display font-bold text-sm sm:text-base font-mono-tabular">
+              {selectedMessages.length}
+            </span>
+            <span className="hidden sm:inline text-xs text-[var(--nook-text-muted)]">
+              selected · tap messages to select more
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            {singleSelectedMessage ? (
+              <button
+                type="button"
+                onClick={() => handleReplyToMessage(singleSelectedMessage)}
+                className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-xl hover:bg-[var(--nook-surface-muted)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                title="Reply to message"
+                aria-label="Reply to message"
+              >
+                <CornerUpLeft className="w-4 h-4 text-[var(--nook-primary)] shrink-0" />
+                <span className="hidden min-[380px]:inline">Reply</span>
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => void handleCopySelected()}
+              className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-xl hover:bg-[var(--nook-surface-muted)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              title="Copy selected message"
+              aria-label="Copy selected message"
+            >
+              <Copy className="w-4 h-4 shrink-0" />
+              <span className="hidden min-[380px]:inline">Copy</span>
+            </button>
+
+            {deletableSelectedMessages.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => void handleDeleteSelected()}
+                className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-xl hover:bg-red-500/15 text-red-600 dark:text-red-400 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                title="Delete selected message"
+                aria-label="Delete selected message"
+              >
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <span className="hidden md:inline">Delete</span>
+              </button>
+            ) : null}
+
+            {singleSelectedMessage &&
+            singleSelectedMessage.senderUid !== currentUid &&
+            (Boolean(isRoomMode && onReportMessage) ||
+              Boolean(onBlockUser) ||
+              Boolean(isRoomMode && canModerate && onMuteUser)) ? (
+              <div className="relative" ref={selectionMoreRef}>
+                <button
+                  type="button"
+                  data-selection-more-trigger="true"
+                  onClick={() => setSelectionMoreOpen((o) => !o)}
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl hover:bg-[var(--nook-surface-muted)] inline-flex items-center justify-center cursor-pointer transition-colors"
+                  title="More options"
+                  aria-label="More options"
+                  aria-expanded={selectionMoreOpen}
+                >
+                  <MoreVertical className="w-4 h-4" />
+                </button>
+
+                {selectionMoreOpen ? (
+                  <div className="absolute right-0 top-full mt-1.5 w-48 rounded-2xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl p-1.5 z-50 space-y-0.5 animate-whatsapp-pop">
+                    {isRoomMode && onReportMessage ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = singleSelectedMessage;
+                          clearSelection();
+                          onReportMessage(target);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl text-xs font-medium text-left flex items-center gap-2 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 cursor-pointer"
+                      >
+                        <Flag className="w-3.5 h-3.5 shrink-0" />
+                        Report message
+                      </button>
+                    ) : null}
+
+                    {onBlockUser ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = singleSelectedMessage;
+                          clearSelection();
+                          onBlockUser({ uid: target.senderUid, guestName: target.senderName });
+                        }}
+                        className="w-full px-3 py-2 rounded-xl text-xs font-medium text-left flex items-center gap-2 text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                      >
+                        <Ban className="w-3.5 h-3.5 shrink-0" />
+                        Block {singleSelectedMessage.senderName}
+                      </button>
+                    ) : null}
+
+                    {isRoomMode && canModerate && onMuteUser ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = singleSelectedMessage;
+                          clearSelection();
+                          onMuteUser({ uid: target.senderUid, guestName: target.senderName });
+                        }}
+                        className="w-full px-3 py-2 rounded-xl text-xs font-medium text-left flex items-center gap-2 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 cursor-pointer"
+                      >
+                        <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                        Mute {singleSelectedMessage.senderName}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Brief floating status feedback pill (Copied / Pasted / Deleted) */}
+      {streamNotice ? (
+        <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-50 animate-whatsapp-pop">
+          <div className="px-3.5 py-1.5 rounded-full bg-neutral-900/90 dark:bg-neutral-100/95 text-white dark:text-neutral-900 text-xs font-semibold shadow-lg whitespace-nowrap">
+            {streamNotice}
+          </div>
+        </div>
+      ) : null}
+
       {/* Scrollable Stream */}
       <div
-        className="flex-1 overflow-y-auto nook-scroll px-3 sm:px-6 lg:px-8 py-4 sm:py-5"
+        ref={scrollContainerRef}
+        className="flex-1 overflow-y-auto nook-scroll px-2 sm:px-6 lg:px-8 py-4 sm:py-5"
         onClick={() => {
-          if (openMenuId) setOpenMenuId(null);
+          if (isSelectionMode && !longPressTriggeredRef.current) {
+            clearSelection();
+          }
         }}
       >
-        <div className="max-w-5xl mx-auto w-full min-h-full flex flex-col justify-end space-y-2.5">
+        <div className="max-w-5xl mx-auto w-full min-h-full flex flex-col justify-end space-y-2">
         {visibleMessages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto py-10 space-y-4">
             <div className="space-y-1">
@@ -835,7 +1291,10 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
               ([, uids]) => Array.isArray(uids) && uids.length > 0
             );
 
-            const menuOpen = openMenuId === msg.id;
+            const isSelected = selectedIdSet.has(msg.id);
+            const showFloatingReactionBar =
+              singleSelectedMessage?.id === msg.id;
+            const isHighlighted = highlightedMsgId === msg.id;
 
             return (
               <React.Fragment key={msg.id}>
@@ -847,21 +1306,56 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                   </div>
                 ) : null}
 
-                <div className={`flex gap-2.5 ${isSelf ? 'justify-end' : 'justify-start'} group`}>
+                <div
+                  data-message-id={msg.id}
+                  onClick={(e) => {
+                    if (!isSelectionMode) return;
+                    e.stopPropagation();
+                    if (longPressTriggeredRef.current) return;
+                    toggleMessageSelection(msg.id, e.currentTarget);
+                  }}
+                  className={`flex items-center gap-2 sm:gap-2.5 px-1.5 py-1 -mx-1.5 rounded-2xl transition-colors group ${
+                    isSelf ? 'justify-end' : 'justify-start'
+                  } ${
+                    isSelected
+                      ? 'bg-[var(--nook-primary)]/14'
+                      : isHighlighted
+                      ? 'bg-[var(--nook-primary)]/20'
+                      : ''
+                  } ${isSelectionMode ? 'cursor-pointer' : ''} ${
+                    showFloatingReactionBar ? 'relative z-40' : ''
+                  }`}
+                >
+                  {/* Selection Checkbox Indicator (appears when selecting messages like WhatsApp) */}
+                  {isSelectionMode ? (
+                    <div
+                      className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
+                        isSelected
+                          ? 'bg-[var(--nook-primary)] border-[var(--nook-primary)] text-[var(--nook-primary-fg)]'
+                          : 'border-[var(--nook-border)] bg-[var(--nook-surface)]'
+                      } ${isSelf ? 'mr-auto' : ''}`}
+                      aria-hidden="true"
+                    >
+                      {isSelected ? <Check className="w-3 h-3 stroke-[3]" /> : null}
+                    </div>
+                  ) : null}
+
                   {!isSelf ? (
-                    <div className="w-8 shrink-0">
+                    <div className="w-8 shrink-0 self-start">
                       {!sameSenderAsPrev ? (
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={(e) => {
+                            if (isSelectionMode) return;
+                            e.stopPropagation();
                             onSelectPerson?.({
                               uid: msg.senderUid,
                               guestName: msg.senderName,
                               themeIndex: msg.senderThemeIndex,
                               photoDataUrl: msg.senderPhoto,
                               isRegistered: msg.senderIsRegistered,
-                            })
-                          }
+                            });
+                          }}
                           className="cursor-pointer rounded-full"
                           title={`View ${msg.senderName}`}
                         >
@@ -876,20 +1370,22 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                     </div>
                   ) : null}
 
-                  <div className={`max-w-[86%] sm:max-w-[74%] lg:max-w-[68%] flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}>
+                  <div className={`max-w-[85%] sm:max-w-[74%] lg:max-w-[68%] flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}>
                     {!sameSenderAsPrev && !isSelf ? (
                       <div className="flex items-center gap-1.5 mb-1 px-1 flex-wrap">
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={(e) => {
+                            if (isSelectionMode) return;
+                            e.stopPropagation();
                             onSelectPerson?.({
                               uid: msg.senderUid,
                               guestName: msg.senderName,
                               themeIndex: msg.senderThemeIndex,
                               photoDataUrl: msg.senderPhoto,
                               isRegistered: msg.senderIsRegistered,
-                            })
-                          }
+                            });
+                          }}
                           className="text-xs font-bold hover:underline cursor-pointer"
                         >
                           {msg.senderName}
@@ -908,32 +1404,126 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                       </div>
                     ) : null}
 
-                    <div className={`relative flex items-end gap-1.5 ${menuOpen ? 'z-40' : ''}`}>
-                      {isSelf ? (
+                    <div className={`relative flex items-end gap-1.5 ${showFloatingReactionBar ? 'z-40' : ''}`}>
+                      {/* WhatsApp-Style Floating On-Screen Reaction Bar when Holding / Selecting a Message */}
+                      {showFloatingReactionBar ? (
+                        <div
+                          ref={reactionTrayRef}
+                          onClick={(e) => e.stopPropagation()}
+                          className={`absolute z-50 animate-whatsapp-pop ${
+                            reactionPlacement === 'below' ? 'top-full mt-2' : 'bottom-full mb-2'
+                          } ${isSelf ? 'right-0' : '-left-12 sm:left-0'}`}
+                        >
+                          <div className="flex flex-col gap-1.5">
+                            <div className="inline-flex items-center gap-0.5 sm:gap-1 px-2 py-1.5 rounded-full bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-2xl">
+                              {QUICK_REACTIONS.map((emoji) => {
+                                const hasReacted = (msg.reactions?.[emoji] || []).includes(currentUid);
+                                return (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => {
+                                      void onToggleReaction(msg, emoji);
+                                      clearSelection();
+                                    }}
+                                    className={`w-9 h-9 rounded-full flex items-center justify-center text-xl transition-transform hover:scale-125 active:scale-95 cursor-pointer ${
+                                      hasReacted
+                                        ? 'bg-[var(--nook-primary-soft)] ring-2 ring-[var(--nook-primary)]/45'
+                                        : 'hover:bg-[var(--nook-surface-muted)]'
+                                    }`}
+                                    aria-label={`React with ${emoji}`}
+                                  >
+                                    {emoji}
+                                  </button>
+                                );
+                              })}
+
+                              <button
+                                type="button"
+                                onClick={() => setShowMoreEmojis((open) => !open)}
+                                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                                  showMoreEmojis
+                                    ? 'bg-[var(--nook-primary)] text-[var(--nook-primary-fg)]'
+                                    : 'bg-[var(--nook-surface-muted)] text-[var(--nook-text-muted)] hover:text-[var(--nook-text)]'
+                                }`}
+                                title="More reactions"
+                                aria-label="More reactions"
+                                aria-expanded={showMoreEmojis}
+                              >
+                                <Plus
+                                  className={`w-4 h-4 transition-transform ${
+                                    showMoreEmojis ? 'rotate-45' : ''
+                                  }`}
+                                />
+                              </button>
+                            </div>
+
+                            {showMoreEmojis ? (
+                              <div className="grid grid-cols-7 gap-1 p-2 rounded-2xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-2xl animate-whatsapp-pop">
+                                {MORE_REACTIONS.map((emoji) => {
+                                  const hasReacted = (msg.reactions?.[emoji] || []).includes(currentUid);
+                                  return (
+                                    <button
+                                      key={emoji}
+                                      type="button"
+                                      onClick={() => {
+                                        void onToggleReaction(msg, emoji);
+                                        clearSelection();
+                                      }}
+                                      className={`w-8 h-8 rounded-full flex items-center justify-center text-lg transition-transform hover:scale-120 active:scale-95 cursor-pointer ${
+                                        hasReacted
+                                          ? 'bg-[var(--nook-primary-soft)] ring-1 ring-[var(--nook-primary)]/45'
+                                          : 'hover:bg-[var(--nook-surface-muted)]'
+                                      }`}
+                                      aria-label={`React with ${emoji}`}
+                                    >
+                                      {emoji}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {isSelf && !isSelectionMode ? (
                         <button
                           type="button"
-                          data-message-menu-trigger="true"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setOpenMenuId(menuOpen ? null : msg.id);
+                            enterSelectionForMessage(msg.id, e.currentTarget);
                           }}
-                          className={`w-7 h-7 rounded-full flex items-center justify-center transition-opacity cursor-pointer ${
-                            menuOpen
-                              ? 'opacity-100 bg-[var(--nook-surface-muted)] text-[var(--nook-text)]'
-                              : 'text-[var(--nook-text-muted)] hover:bg-[var(--nook-surface-muted)] opacity-70 sm:opacity-0 sm:group-hover:opacity-100'
-                          }`}
+                          className="w-7 h-7 rounded-full flex items-center justify-center transition-opacity cursor-pointer text-[var(--nook-text-muted)] hover:bg-[var(--nook-surface-muted)] opacity-60 sm:opacity-0 sm:group-hover:opacity-100"
+                          title="Select & react"
                           aria-label="Message actions"
-                          aria-expanded={menuOpen}
                         >
                           <MoreHorizontal className="w-4 h-4" />
                         </button>
                       ) : null}
 
                       <div
-                        className={`rounded-2xl border transition-shadow ${
-                          menuOpen ? 'ring-2 ring-[var(--nook-primary)]/40' : ''
+                        onPointerDown={(e) => startLongPress(e, msg.id)}
+                        onPointerMove={handleLongPressMove}
+                        onPointerUp={cancelLongPress}
+                        onPointerCancel={cancelLongPress}
+                        onPointerLeave={cancelLongPress}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          cancelLongPress();
+                          enterSelectionForMessage(msg.id, e.currentTarget);
+                        }}
+                        className={`nook-bubble-touch rounded-2xl border transition-shadow ${
+                          isSelected
+                            ? 'ring-2 ring-[var(--nook-primary)]/50 shadow-sm'
+                            : isHighlighted
+                            ? 'ring-2 ring-[var(--nook-primary)]'
+                            : ''
                         } ${
-                          msg.type === 'sticker' || msg.type === 'gif'
+                          msg.type === 'sticker' ||
+                          msg.type === 'gif' ||
+                          (msg.type === 'text' && !msg.replyTo && isSingleEmojiMessage(msg.text))
                             ? 'bg-transparent border-transparent p-0'
                             : msg.type === 'photo' || msg.type === 'video'
                             ? isSelf
@@ -945,14 +1535,22 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                         }`}
                       >
                         {msg.replyTo ? (
-                          <div
-                            className={`mb-2 px-2.5 py-1.5 rounded-xl text-xs border ${
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              if (isSelectionMode || longPressTriggeredRef.current) return;
+                              e.stopPropagation();
+                              scrollToMessageById(msg.replyTo!.id);
+                            }}
+                            className={`w-full text-left mb-2 px-2.5 py-1.5 rounded-xl text-xs border-l-3 border transition-opacity hover:opacity-90 cursor-pointer ${
                               isSelf
-                                ? 'bg-black/15 border-white/15 text-white/90'
-                                : 'bg-[var(--nook-surface-muted)] border-[var(--nook-border)] text-[var(--nook-text-muted)]'
+                                ? 'bg-black/15 border-white/20 border-l-white text-white/95'
+                                : 'bg-[var(--nook-surface-muted)] border-[var(--nook-border)] border-l-[var(--nook-primary)] text-[var(--nook-text-muted)]'
                             }`}
                           >
-                            <p className="font-semibold text-[11px]">{msg.replyTo.senderName}</p>
+                            <p className="font-semibold text-[11px] truncate">
+                              {msg.replyTo.senderName}
+                            </p>
                             <p className="truncate max-w-[220px]">
                               {msg.replyTo.text ||
                                 (msg.replyTo.type === 'audio'
@@ -963,15 +1561,17 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                                   ? 'Video'
                                   : `[${msg.replyTo.type}]`)}
                             </p>
-                          </div>
+                          </button>
                         ) : null}
 
                         {renderMessageContent(msg, isSelf)}
 
                         <div
                           className={`mt-1 flex items-center gap-1.5 text-[10px] font-mono-tabular ${
-                            msg.type === 'sticker' || msg.type === 'gif'
-                              ? 'text-[var(--nook-text-muted)] px-1'
+                            msg.type === 'sticker' ||
+                            msg.type === 'gif' ||
+                            (msg.type === 'text' && !msg.replyTo && isSingleEmojiMessage(msg.text))
+                              ? `text-[var(--nook-text-muted)] px-1 ${isSelf ? 'justify-end' : ''}`
                               : isSelf
                               ? 'opacity-80 justify-end'
                               : 'text-[var(--nook-text-muted)]'
@@ -997,150 +1597,19 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                         </div>
                       </div>
 
-                      {!isSelf ? (
+                      {!isSelf && !isSelectionMode ? (
                         <button
                           type="button"
-                          data-message-menu-trigger="true"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setOpenMenuId(menuOpen ? null : msg.id);
+                            enterSelectionForMessage(msg.id, e.currentTarget);
                           }}
-                          className={`w-7 h-7 rounded-full flex items-center justify-center transition-opacity cursor-pointer ${
-                            menuOpen
-                              ? 'opacity-100 bg-[var(--nook-surface-muted)] text-[var(--nook-text)]'
-                              : 'text-[var(--nook-text-muted)] hover:bg-[var(--nook-surface-muted)] opacity-70 sm:opacity-0 sm:group-hover:opacity-100'
-                          }`}
+                          className="w-7 h-7 rounded-full flex items-center justify-center transition-opacity cursor-pointer text-[var(--nook-text-muted)] hover:bg-[var(--nook-surface-muted)] opacity-60 sm:opacity-0 sm:group-hover:opacity-100"
+                          title="Select & react"
                           aria-label="Message actions"
-                          aria-expanded={menuOpen}
                         >
                           <MoreHorizontal className="w-4 h-4" />
                         </button>
-                      ) : null}
-
-                      {/* Compact Message Actions Popover (opens directly below the message like WhatsApp) */}
-                      {menuOpen ? (
-                        <div
-                          ref={openMenuRef}
-                          onClick={(e) => e.stopPropagation()}
-                          className={`absolute z-50 top-full pt-1 pb-2 w-max max-w-[232px] ${
-                            isSelf ? 'right-0' : 'left-0'
-                          }`}
-                        >
-                          <div className="rounded-xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl p-1.5 space-y-1">
-                            <div className="flex items-center justify-between gap-0.5 px-0.5 py-0.5 bg-[var(--nook-surface-muted)] rounded-lg">
-                              {QUICK_REACTIONS.map((emoji) => {
-                                const hasReacted = (msg.reactions?.[emoji] || []).includes(currentUid);
-                                return (
-                                  <button
-                                    key={emoji}
-                                    type="button"
-                                    onClick={() => {
-                                      void onToggleReaction(msg, emoji);
-                                      setOpenMenuId(null);
-                                    }}
-                                    className={`w-7 h-7 rounded-md flex items-center justify-center text-sm transition-transform hover:scale-120 cursor-pointer ${
-                                      hasReacted
-                                        ? 'bg-[var(--nook-primary-soft)] ring-1 ring-[var(--nook-primary)]/40'
-                                        : 'hover:bg-[var(--nook-surface)]'
-                                    }`}
-                                    aria-label={`React with ${emoji}`}
-                                  >
-                                    {emoji}
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setReplyTo({
-                                    id: msg.id,
-                                    senderName: msg.senderName,
-                                    text: (
-                                      msg.text ||
-                                      (msg.type === 'audio'
-                                        ? `Voice message (${formatAudioClock(msg.mediaDurationSec || 1)})`
-                                        : msg.type === 'photo'
-                                        ? 'Photo'
-                                        : msg.type === 'video'
-                                        ? 'Video'
-                                        : `[${msg.type}]`)
-                                    ).slice(0, 150),
-                                    type: msg.type,
-                                  });
-                                  setOpenMenuId(null);
-                                }}
-                                title="Reply"
-                                className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-[var(--nook-surface-muted)]/60 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
-                              >
-                                <CornerUpLeft className="w-3 h-3 shrink-0" />
-                                Reply
-                              </button>
-
-                              {(isSelf || (isRoomMode && canModerate)) ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    void onDeleteMessage(msg);
-                                  }}
-                                  title="Delete message"
-                                  className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-red-500/5 hover:bg-red-500/15 text-red-600 dark:text-red-400 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3 h-3 shrink-0" />
-                                  Delete
-                                </button>
-                              ) : null}
-
-                              {!isSelf && isRoomMode && onReportMessage ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    onReportMessage(msg);
-                                  }}
-                                  title="Report message"
-                                  className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-amber-500/5 hover:bg-amber-500/15 text-amber-600 dark:text-amber-400 cursor-pointer"
-                                >
-                                  <Flag className="w-3 h-3 shrink-0" />
-                                  Report
-                                </button>
-                              ) : null}
-
-                              {!isSelf && onBlockUser ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    onBlockUser({ uid: msg.senderUid, guestName: msg.senderName });
-                                  }}
-                                  title="Block user"
-                                  className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-red-500/5 hover:bg-red-500/15 text-red-600 dark:text-red-400 cursor-pointer"
-                                >
-                                  <Ban className="w-3 h-3 shrink-0" />
-                                  Block
-                                </button>
-                              ) : null}
-
-                              {!isSelf && isRoomMode && canModerate && onMuteUser ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    onMuteUser({ uid: msg.senderUid, guestName: msg.senderName });
-                                  }}
-                                  title="Temporarily mute"
-                                  className="flex-1 min-w-fit px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap bg-amber-500/5 hover:bg-amber-500/15 text-amber-600 dark:text-amber-400 cursor-pointer"
-                                >
-                                  <VolumeX className="w-3 h-3 shrink-0" />
-                                  Mute
-                                </button>
-                              ) : null}
-                            </div>
-                          </div>
-                        </div>
                       ) : null}
                     </div>
 
@@ -1153,7 +1622,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                             <button
                               key={emoji}
                               type="button"
-                              onClick={() => void onToggleReaction(msg, emoji)}
+                              onClick={(e) => {
+                                if (isSelectionMode) return;
+                                e.stopPropagation();
+                                void onToggleReaction(msg, emoji);
+                              }}
                               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border cursor-pointer transition-colors ${
                                 reacted
                                   ? 'bg-[var(--nook-primary-soft)] border-[var(--nook-primary)] text-[var(--nook-text)]'
@@ -1245,6 +1718,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                     disabled={sending}
                     onClick={() => {
                       setAttachMenuOpen(false);
+                      setPickerInitialTab('stickers');
                       setStickersOpen(true);
                     }}
                     className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-xl hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
@@ -1278,7 +1752,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
             ) : null}
 
             {replyTo ? (
-              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] border-l-3 border-l-[var(--nook-primary)] text-xs">
                 <div className="min-w-0">
                   <p className="font-semibold text-[var(--nook-primary)]">
                     Replying to {replyTo.senderName}
@@ -1389,11 +1863,12 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                     disabled={sending}
                     onClick={() => {
                       setAttachMenuOpen(false);
+                      setPickerInitialTab('emojis');
                       setStickersOpen(true);
                     }}
                     className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer shrink-0"
-                    title="Stickers & GIFs"
-                    aria-label="Stickers and GIFs"
+                    title="Emojis, GIFs & Stickers"
+                    aria-label="Emojis, GIFs and Stickers"
                   >
                     <Smile className="w-5 h-5" />
                   </button>
@@ -1521,8 +1996,31 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
 
       <StickersGifsModal
         isOpen={stickersOpen}
+        initialTab={pickerInitialTab}
+        draftText={draft}
         customStickers={customStickers}
-        onClose={() => setStickersOpen(false)}
+        onClose={() => {
+          setStickersOpen(false);
+          window.requestAnimationFrame(() => composerRef.current?.focus());
+        }}
+        onInsertEmoji={(emoji) => {
+          setDraft((prev) => {
+            const nextVal = `${prev}${emoji}`.slice(0, 500);
+            triggerTyping(nextVal);
+            return nextVal;
+          });
+        }}
+        onBackspaceEmoji={() => {
+          setDraft((prev) => {
+            const nextVal = removeLastGrapheme(prev);
+            triggerTyping(nextVal);
+            return nextVal;
+          });
+        }}
+        onSendDraft={() => {
+          setStickersOpen(false);
+          void handleSendText();
+        }}
         onSendGif={(gifId) => {
           void onSendMessage({
             type: 'gif',

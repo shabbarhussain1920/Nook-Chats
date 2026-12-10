@@ -217,4 +217,20 @@ export function applyAppTheme(themeIndex: number, isDark: boolean): void {
 
 export const POLICY_VERSION = '2026-12-01';
 export const GLOBAL_ADMIN_EMAIL = 'shabbarhussain1920@gmail.com';
-export const QUICK_REACTIONS = ['❤️', '👍', '😂', '😮', '🔥', '👏'] as const;
+export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
+export const MORE_REACTIONS = [
+  '🔥',
+  '👏',
+  '🎉',
+  '😍',
+  '💯',
+  '🤯',
+  '🤔',
+  '😎',
+  '🥳',
+  '🤝',
+  '👀',
+  '✨',
+  '🫶',
+  '👌',
+] as const;

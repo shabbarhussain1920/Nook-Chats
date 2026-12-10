@@ -219,7 +219,7 @@ service cloud.firestore {
 
     function isValidMessageReactions(reactions) {
       return reactions is map
-        && reactions.keys().hasOnly(['❤️', '👍', '😂', '😮', '🔥', '👏']);
+        && reactions.keys().hasOnly(['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '👏', '🎉', '😍', '💯', '🤯', '🤔', '😎', '🥳', '🤝', '👀', '✨', '🫶', '👌']);
     }
 
     function isValidSeenBy(seenBy) {
