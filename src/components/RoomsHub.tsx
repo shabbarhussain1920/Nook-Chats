@@ -11,6 +11,7 @@ interface HubTopBarProps {
   openReportCount: number;
   showModerationButton: boolean;
   isDark: boolean;
+  onGoHome: () => void;
   onToggleDark: () => void;
   onOpenInbox: () => void;
   onOpenProfile: () => void;
@@ -24,6 +25,7 @@ export const HubTopBar: React.FC<HubTopBarProps> = ({
   openReportCount,
   showModerationButton,
   isDark,
+  onGoHome,
   onToggleDark,
   onOpenInbox,
   onOpenProfile,
@@ -32,9 +34,18 @@ export const HubTopBar: React.FC<HubTopBarProps> = ({
   return (
     <header className="h-12 sm:h-14 px-2.5 sm:px-6 border-b border-[var(--nook-border)] bg-[var(--nook-surface)] flex items-center justify-between gap-2 shrink-0">
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        <span className="font-display font-extrabold text-base sm:text-lg tracking-tight leading-none">
+        <a
+          href="#home"
+          onClick={(e) => {
+            e.preventDefault();
+            onGoHome();
+          }}
+          className="font-display font-extrabold text-base sm:text-lg tracking-tight leading-none text-[var(--nook-text)] hover:text-[var(--nook-primary)] transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nook-primary)]"
+          aria-label="Nook — Go to home page"
+          title="Go to Home"
+        >
           Nook
-        </span>
+        </a>
         <span className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] shrink-0 whitespace-nowrap">
           <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
           Live

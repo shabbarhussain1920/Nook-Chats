@@ -1785,6 +1785,10 @@ export default function App() {
         openReportCount={openReportCount}
         showModerationButton={isGlobalAdmin || isAnyRoomHost}
         isDark={isDark}
+        onGoHome={() => {
+          setRoomsDrawerOpen(false);
+          navigateToView({ kind: 'hub' });
+        }}
         onToggleDark={() => setIsDark((d) => !d)}
         onOpenInbox={() => setInboxOpen(true)}
         onOpenProfile={() => setProfileModalState({ open: true, tab: 'profile' })}
