@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Clock, MessageSquare, Video, X } from 'lucide-react';
+import { Bell, Clock, MessageSquare, Video, X } from 'lucide-react';
 import { BADGE_THEMES } from '../constants/themes';
 import { RoomIconType } from '../types/nook';
 import { ROOM_ICONS, RoomIcon } from './RoomIcon';
@@ -14,6 +14,7 @@ interface CreateRoomModalProps {
     icon: RoomIconType;
     themeIndex: number;
     videoEnabled: boolean;
+    notifyJoinLeave: boolean;
   }) => Promise<void>;
 }
 
@@ -28,6 +29,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
   const [icon, setIcon] = useState<RoomIconType>('chat');
   const [themeIndex, setThemeIndex] = useState(defaultThemeIndex);
   const [videoEnabled, setVideoEnabled] = useState(false);
+  const [notifyJoinLeave, setNotifyJoinLeave] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,11 +57,13 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
         icon,
         themeIndex,
         videoEnabled,
+        notifyJoinLeave,
       });
       setName('');
       setTopic('');
       setIcon('chat');
       setVideoEnabled(false);
+      setNotifyJoinLeave(true);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create room.');
@@ -211,6 +215,26 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
               </button>
             </div>
           </div>
+
+          <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] cursor-pointer select-none">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Bell className="w-4 h-4 text-[var(--nook-primary)] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[var(--nook-text)]">
+                  Join &amp; leave chat alerts
+                </p>
+                <p className="text-[11px] text-[var(--nook-text-muted)]">
+                  Notify in chat with user name when members join or leave
+                </p>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={notifyJoinLeave}
+              onChange={(e) => setNotifyJoinLeave(e.target.checked)}
+              className="w-4 h-4 rounded accent-[var(--nook-primary)] shrink-0 cursor-pointer"
+            />
+          </label>
 
           {error ? (
             <div className="rounded-xl px-3 py-2 bg-red-500/10 border border-red-500/20 text-xs text-red-600 dark:text-red-300">

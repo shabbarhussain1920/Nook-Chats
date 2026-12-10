@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
-import { Camera, Dices, Eye, ImagePlus, Moon, Sun, Trash2 } from 'lucide-react';
+import { Camera, Eye, ImagePlus, Moon, Sun, Trash2 } from 'lucide-react';
 import { BADGE_THEMES } from '../constants/themes';
-import { generateRandomGuestName, sanitizeGuestName } from '../utils/names';
+import { sanitizeGuestName } from '../utils/names';
 import { compressImageFile } from '../utils/media';
 import { Avatar } from './Avatar';
 import { CameraCaptureModal } from './CameraCaptureModal';
@@ -47,10 +47,12 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onClearError,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
   const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
 
   const trimmedName = sanitizeGuestName(guestName);
   const nameValid = trimmedName.length >= 2 && trimmedName.length <= 24;
@@ -69,8 +71,11 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
   const handleActionClick = (kind: 'guest' | 'google') => {
     onClearError();
-    if (!nameValid) {
-      setGuestName(generateRandomGuestName());
+    setNameError(null);
+    if (kind === 'guest' && !nameValid) {
+      setNameError('Please enter a Guest Name you will remember (2–24 characters).');
+      nameInputRef.current?.focus();
+      return;
     }
     if (!consentChecked) {
       onRequireConsentModal(kind);
@@ -135,7 +140,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             Drop into a room
           </h1>
           <p className="text-xs sm:text-sm text-[var(--nook-text-muted)] max-w-md mx-auto">
-            Pick a guest name and chat live across friendly community spaces.
+            Choose a memorable Guest Name or sign in with Google to join live rooms.
           </p>
         </div>
 
@@ -226,7 +231,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
               <div className="min-w-0 flex-1">
                 <p className="font-display font-bold text-sm sm:text-base truncate">
-                  {trimmedName || 'Your Guest Name'}
+                  {trimmedName || 'Choose your Guest Name'}
                 </p>
                 <p className="text-[11px] text-[var(--nook-text-muted)] truncate">
                   {BADGE_THEMES[themeIndex]?.name} badge · Tap photo to {photoDataUrl ? 'change' : 'add'}
@@ -243,32 +248,31 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             />
           </div>
 
-          {/* Row 2: Guest Name input + dice shuffle */}
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
+          {/* Row 2: Custom Guest Name input (no preset random name) */}
+          <div className="space-y-1">
+            <div className="relative">
               <label htmlFor="guest-name-input" className="sr-only">
                 Guest Name
               </label>
               <input
+                ref={nameInputRef}
                 id="guest-name-input"
                 type="text"
                 maxLength={24}
                 value={guestName}
-                onChange={(e) => setGuestName(e.target.value)}
-                placeholder="Guest Name (2–24 chars)"
-                className="w-full h-10 px-3 sm:px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+                onChange={(e) => {
+                  setGuestName(e.target.value);
+                  if (nameError) setNameError(null);
+                }}
+                placeholder="Enter a Guest Name you’ll remember (2–24 chars)"
+                className={`w-full h-10 px-3 sm:px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] ${
+                  nameError ? 'border-red-500/70' : 'border-[var(--nook-border)]'
+                }`}
               />
             </div>
-            <button
-              type="button"
-              onClick={() => setGuestName(generateRandomGuestName())}
-              className="h-10 px-3 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] inline-flex items-center gap-1.5 text-xs font-semibold hover:opacity-85 cursor-pointer shrink-0"
-              title="Generate random Guest Name"
-              aria-label="Shuffle Guest Name"
-            >
-              <Dices className="w-4 h-4 text-[var(--nook-primary)]" />
-              <span>Shuffle</span>
-            </button>
+            {nameError ? (
+              <p className="text-xs text-red-600 dark:text-red-400 px-0.5">{nameError}</p>
+            ) : null}
           </div>
 
           {/* Row 3: Badge color + Updates app theme + 6 circular swatches */}

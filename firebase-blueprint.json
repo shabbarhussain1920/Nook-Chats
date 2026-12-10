@@ -73,6 +73,7 @@
         "icon": { "type": "string", "enum": ["chat", "code", "music", "coffee", "sparkles", "sports", "heart"] },
         "themeIndex": { "type": "integer" },
         "videoEnabled": { "type": "boolean" },
+        "notifyJoinLeave": { "type": "boolean" },
         "isFeatured": { "type": "boolean" },
         "isActive": { "type": "boolean" },
         "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -133,7 +134,7 @@
         "senderPhoto": { "type": "string", "maxLength": 260000 },
         "senderIsRegistered": { "type": "boolean" },
         "senderIsHost": { "type": "boolean" },
-        "type": { "type": "string", "enum": ["text", "photo", "video", "gif", "sticker"] },
+        "type": { "type": "string", "enum": ["text", "photo", "video", "audio", "gif", "sticker", "system"] },
         "text": { "type": "string", "maxLength": 500 },
         "mediaUrl": { "type": "string", "maxLength": 750000 },
         "mediaDurationSec": { "type": "integer" },
@@ -193,6 +194,7 @@
         "status": { "type": "string", "enum": ["pending", "active", "declined"] },
         "lastMessageText": { "type": "string", "maxLength": 120 },
         "lastMessageAt": { "type": "string", "format": "date-time" },
+        "activeCall": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -221,7 +223,7 @@
     },
     "FriendRequest": {
       "title": "FriendRequest",
-      "description": "Friend request or accepted friendship between two Nook users.",
+      "description": "Friend request or accepted friendship strictly between two registered Nook users.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },

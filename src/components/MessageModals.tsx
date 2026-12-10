@@ -177,6 +177,7 @@ interface PersonDialogProps {
 
 export const PersonActionModal: React.FC<PersonDialogProps> = ({
   person,
+  currentUserIsRegistered,
   isBlocked,
   directStatus,
   friendStatus,
@@ -184,6 +185,7 @@ export const PersonActionModal: React.FC<PersonDialogProps> = ({
   onRequestDirectChat,
   onFriendAction,
   onRemoveFriend,
+  onUpgradeGoogle,
   onToggleBlock,
 }) => {
   const [busy, setBusy] = useState(false);
@@ -319,37 +321,56 @@ export const PersonActionModal: React.FC<PersonDialogProps> = ({
               </div>
             ) : (
               <>
-                <button
-                  type="button"
-                  disabled={busy || friendStatus === 'pending_sent' || isBlocked}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await onFriendAction(person);
+                {!currentUserIsRegistered ? (
+                  <button
+                    type="button"
+                    disabled={busy || isBlocked}
+                    onClick={() => {
                       onClose();
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                  className="w-full h-10 px-4 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
-                >
-                  {friendStatus === 'pending_received' ? (
-                    <>
-                      <CheckCircle2 className="w-4 h-4 text-[var(--nook-primary)]" />
-                      Accept Friend Request
-                    </>
-                  ) : friendStatus === 'pending_sent' ? (
-                    <>
-                      <UserPlus className="w-4 h-4" />
-                      Friend Request Sent
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="w-4 h-4 text-[var(--nook-primary)]" />
-                      Add Friend
-                    </>
-                  )}
-                </button>
+                      onUpgradeGoogle();
+                    }}
+                    className="w-full h-10 px-4 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold flex items-center justify-center gap-2 hover:border-[var(--nook-primary)]/50 disabled:opacity-60 cursor-pointer"
+                  >
+                    <UserPlus className="w-4 h-4 text-[var(--nook-primary)]" />
+                    Register with Google to Add Friends
+                  </button>
+                ) : !person.isRegistered ? (
+                  <div className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-[11px] text-center text-[var(--nook-text-muted)]">
+                    Friends require both users to be registered accounts.
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy || friendStatus === 'pending_sent' || isBlocked}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await onFriendAction(person);
+                        onClose();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="w-full h-10 px-4 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                  >
+                    {friendStatus === 'pending_received' ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-[var(--nook-primary)]" />
+                        Accept Friend Request
+                      </>
+                    ) : friendStatus === 'pending_sent' ? (
+                      <>
+                        <UserPlus className="w-4 h-4" />
+                        Friend Request Sent
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="w-4 h-4 text-[var(--nook-primary)]" />
+                        Add Friend
+                      </>
+                    )}
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -705,7 +726,7 @@ export const VideoPlayerModal: React.FC<{
           </button>
         </div>
         <div className="bg-black flex items-center justify-center">
-          <video src={videoUrl} controls autoPlay className="w-full max-h-[78dvh]" />
+          <video src={videoUrl} controls autoPlay playsInline className="w-full max-h-[78dvh]" />
         </div>
       </div>
     </div>

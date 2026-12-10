@@ -151,7 +151,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       setError('Guest Name must be 2–24 characters.');
       return;
     }
-    const cleanedEmail = email.trim().slice(0, 120);
+    const cleanedEmail = profile.isRegistered ? email.trim().slice(0, 120) : '';
     if (cleanedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
       setError('Please enter a valid email address.');
       return;
@@ -196,6 +196,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   const discoverableMembers = registeredDirectory.filter(
     (u) =>
+      u.isRegistered &&
       u.uid !== profile.uid &&
       !existingFriendPartnerUids.has(u.uid) &&
       !blockedSet.has(u.uid) &&
@@ -205,8 +206,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
-      <div className="w-full max-w-lg max-h-[88dvh] flex flex-col rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--nook-border)]">
+      <div className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--nook-border)]">
           <h2 className="font-display font-bold text-lg">Your Profile</h2>
           <button
             type="button"
@@ -218,7 +219,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </button>
         </div>
 
-        <div className="px-6 pt-3 pb-2 border-b border-[var(--nook-border)] flex items-center gap-2">
+        <div className="px-5 py-2 border-b border-[var(--nook-border)] flex items-center gap-2">
           <button
             type="button"
             onClick={() => setTab('profile')}
@@ -259,10 +260,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto nook-scroll flex-1 space-y-5">
+        <div className="p-5 overflow-y-auto nook-scroll flex-1 space-y-4">
           {tab === 'profile' && (
             <>
-              <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+              <form onSubmit={(e) => void handleSave(e)} className="space-y-3.5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="relative shrink-0">
@@ -399,59 +400,58 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   />
                 </div>
 
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <label htmlFor="profile-status" className="font-semibold">
-                      One-liner status
-                    </label>
-                    <span className="text-[11px] text-[var(--nook-text-muted)] font-mono-tabular">
-                      {profile.isRegistered ? `${statusText.length}/80` : 'Registered users'}
-                    </span>
-                  </div>
-                  <input
-                    id="profile-status"
-                    type="text"
-                    maxLength={80}
-                    disabled={!profile.isRegistered}
-                    value={profile.isRegistered ? statusText : ''}
-                    onChange={(e) => setStatusText(e.target.value.replace(/[\r\n]+/g, ' '))}
-                    placeholder={
-                      profile.isRegistered
-                        ? 'Add a one-liner status shown on your profile…'
-                        : 'Register once with Google to set a one-liner status'
-                    }
-                    className="w-full h-10 px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] disabled:opacity-60 disabled:cursor-not-allowed"
-                  />
-                </div>
+                {profile.isRegistered ? (
+                  <>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <label htmlFor="profile-status" className="font-semibold">
+                          One-liner status
+                        </label>
+                        <span className="text-[11px] text-[var(--nook-text-muted)] font-mono-tabular">
+                          {statusText.length}/80
+                        </span>
+                      </div>
+                      <input
+                        id="profile-status"
+                        type="text"
+                        maxLength={80}
+                        value={statusText}
+                        onChange={(e) => setStatusText(e.target.value.replace(/[\r\n]+/g, ' '))}
+                        placeholder="Add a one-liner status shown on your profile…"
+                        className="w-full h-10 px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+                      />
+                    </div>
 
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <label htmlFor="profile-email" className="font-semibold">
-                      Email address
-                    </label>
-                    <span className="text-[11px] text-[var(--nook-text-muted)]">
-                      Private · Hidden from everyone
-                    </span>
-                  </div>
-                  <input
-                    id="profile-email"
-                    type="email"
-                    maxLength={120}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Add or update your email address"
-                    className="w-full h-10 px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
-                  />
-                  {profile.isRegistered && googleEmail && email.trim().toLowerCase() !== googleEmail.toLowerCase() ? (
-                    <p className="text-[11px] text-[var(--nook-text-muted)]">
-                      Google sign-in email (only visible to you): {googleEmail}
-                    </p>
-                  ) : null}
-                </div>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <label htmlFor="profile-email" className="font-semibold">
+                          Email address
+                        </label>
+                        <span className="text-[11px] text-[var(--nook-text-muted)]">
+                          Private · Hidden from everyone
+                        </span>
+                      </div>
+                      <input
+                        id="profile-email"
+                        type="email"
+                        maxLength={120}
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="Add or update your email address"
+                        className="w-full h-10 px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+                      />
+                      {googleEmail && email.trim().toLowerCase() !== googleEmail.toLowerCase() ? (
+                        <p className="text-[11px] text-[var(--nook-text-muted)]">
+                          Google sign-in email (only visible to you): {googleEmail}
+                        </p>
+                      ) : null}
+                    </div>
+                  </>
+                ) : null}
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold">Badge color</span>
+                    <span className="font-semibold">Change theme</span>
                     <span className="text-[var(--nook-text-muted)]">Live previews app theme</span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
@@ -465,12 +465,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                             setThemeIndex(theme.index);
                             onPreviewTheme(theme.index);
                           }}
-                          className={`flex-1 h-9 rounded-xl flex items-center justify-center border cursor-pointer ${
+                          className={`flex-1 h-11 rounded-xl flex items-center justify-center border cursor-pointer transition-colors ${
                             active
                               ? 'border-[var(--nook-text)] bg-[var(--nook-surface-muted)]'
-                              : 'border-transparent'
+                              : 'border-transparent hover:bg-[var(--nook-surface-muted)]/60'
                           }`}
                           title={theme.name}
+                          aria-label={`Select ${theme.name} theme`}
                         >
                           <span
                             className={`w-6 h-6 rounded-full border-2 ${
@@ -492,14 +493,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   <button
                     type="button"
                     onClick={handleCloseRevert}
-                    className="px-4 py-2 rounded-xl border border-[var(--nook-border)] text-xs font-semibold cursor-pointer"
+                    className="h-10 px-4 rounded-xl border border-[var(--nook-border)] text-xs font-semibold cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={saving}
-                    className="px-5 py-2 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                    className="h-10 px-5 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold hover:opacity-95 disabled:opacity-50 cursor-pointer"
                   >
                     {saving ? 'Saving…' : 'Save Changes'}
                   </button>
@@ -507,35 +508,60 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               </form>
 
               {!profile.isRegistered ? (
-                <div className="rounded-2xl p-4 bg-[var(--nook-primary-soft)] border border-[var(--nook-primary)]/30 space-y-2.5">
-                  <p className="font-display font-bold text-sm">Register Once with Google</p>
-                  <p className="text-xs text-[var(--nook-text-muted)]">
-                    Register your account once with Google to unlock Friends and keep your Guest Name, profile photo, and email across sessions. Your email is never shown in chat.
-                  </p>
-                  <button
-                    type="button"
-                    disabled={upgrading}
-                    onClick={async () => {
-                      setUpgrading(true);
-                      setError(null);
-                      try {
-                        await onUpgradeWithGoogle();
-                      } catch (err) {
-                        setError(err instanceof Error ? err.message : 'Google registration failed.');
-                      } finally {
-                        setUpgrading(false);
-                      }
-                    }}
-                    className="h-9 px-4 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold cursor-pointer disabled:opacity-60"
-                  >
-                    {upgrading ? 'Registering…' : 'Register with Google'}
-                  </button>
+                <div className="rounded-2xl p-3.5 bg-[var(--nook-primary-soft)] border border-[var(--nook-primary)]/30 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2.5 flex-wrap">
+                    <div className="min-w-0">
+                      <p className="font-display font-bold text-sm leading-tight">
+                        Member Benefits
+                      </p>
+                      <p className="text-[11px] text-[var(--nook-text-muted)]">
+                        Register once to unlock everything
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={upgrading}
+                      onClick={async () => {
+                        setUpgrading(true);
+                        setError(null);
+                        try {
+                          await onUpgradeWithGoogle();
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : 'Google registration failed.');
+                        } finally {
+                          setUpgrading(false);
+                        }
+                      }}
+                      className="h-10 px-3.5 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold hover:opacity-95 cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      {upgrading ? 'Registering…' : 'Register with Google'}
+                    </button>
+                  </div>
+                  <ul className="space-y-1 text-xs text-[var(--nook-text)]">
+                    <li className="flex items-center gap-2">
+                      <Check className="w-3.5 h-3.5 text-[var(--nook-primary)] shrink-0" />
+                      <span>Add Friends &amp; start private 1-to-1 chats and calls</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="w-3.5 h-3.5 text-[var(--nook-primary)] shrink-0" />
+                      <span>Set a custom one-liner status on your profile</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="w-3.5 h-3.5 text-[var(--nook-primary)] shrink-0" />
+                      <span>Save your user name, photo &amp; theme across devices</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="w-3.5 h-3.5 text-[var(--nook-primary)] shrink-0" />
+                      <span>Keep your private email hidden from everyone else</span>
+                    </li>
+                  </ul>
                 </div>
               ) : (
                 <div className="rounded-2xl p-3.5 bg-emerald-500/10 border border-emerald-500/25 flex items-center gap-2.5">
                   <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <p className="text-xs text-[var(--nook-text)]">
-                    <span className="font-semibold">Registered account</span> — one-time registration complete. You can update your email, Guest Name, and profile photo above anytime.
+                    <span className="font-semibold">Registered account</span> — one-time registration complete. You can update your email, Guest Name, one-liner status, and profile photo above anytime.
                   </p>
                 </div>
               )}
@@ -605,7 +631,45 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </>
           )}
 
-          {tab === 'friends' && (
+          {tab === 'friends' && !profile.isRegistered && (
+            <div className="rounded-2xl p-6 bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] flex items-center justify-center mx-auto">
+                <Users className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-display font-bold text-base">Register to Add Friends</h3>
+                <p className="text-xs text-[var(--nook-text-muted)] leading-relaxed">
+                  Friend requests and your persistent Friends list require a registered Google account. Upgrade once to keep your friends, profile, and status across devices.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={upgrading}
+                onClick={async () => {
+                  setUpgrading(true);
+                  setFriendError(null);
+                  try {
+                    await onUpgradeWithGoogle();
+                  } catch (err) {
+                    setFriendError(
+                      err instanceof Error ? err.message : 'Google registration failed.'
+                    );
+                  } finally {
+                    setUpgrading(false);
+                  }
+                }}
+                className="inline-flex items-center justify-center gap-2 px-5 h-10 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs font-semibold hover:opacity-95 disabled:opacity-50 cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {upgrading ? 'Connecting Google…' : 'Register with Google'}
+              </button>
+              {friendError ? (
+                <p className="text-xs text-red-600 dark:text-red-400">{friendError}</p>
+              ) : null}
+            </div>
+          )}
+
+          {tab === 'friends' && profile.isRegistered && (
             <div className="space-y-5">
               {friendError ? (
                 <p className="text-xs text-red-600 dark:text-red-400 px-1">{friendError}</p>

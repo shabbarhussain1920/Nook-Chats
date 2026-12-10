@@ -7,12 +7,17 @@ import {
   CornerUpLeft,
   Flag,
   ImagePlus,
+  Mic,
   MoreHorizontal,
+  Paperclip,
+  Pause,
   Play,
   Send,
   Shield,
   Smile,
   Trash2,
+  UserMinus,
+  UserPlus,
   VolumeX,
   X,
 } from 'lucide-react';
@@ -28,12 +33,19 @@ import {
   StickerPayload,
   StickerShape,
 } from '../types/nook';
-import { compressImageFile } from '../utils/media';
+import {
+  compressImageFile,
+  formatAudioClock,
+  pickSupportedAudioMimeType,
+  prepareAudioBlobForChat,
+  prepareVideoFileForChat,
+} from '../utils/media';
 import { formatRemainingTime } from '../utils/names';
 import { Avatar } from './Avatar';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { ImageLightboxModal, VideoPlayerModal } from './MessageModals';
 import { StickerGraphic, StickersGifsModal } from './StickersGifsModal';
+import { VoiceMessageBubble } from './VoiceMessageBubble';
 
 interface MessageStreamProps {
   messages: ChatMessage[];
@@ -44,6 +56,7 @@ interface MessageStreamProps {
   isGlobalAdmin: boolean;
   blockedUids: Set<string>;
   searchQuery?: string;
+  showSystemNotices?: boolean;
   icebreakers?: [string, string, string];
   activeMute?: RoomMute | null;
   customStickers: CustomSticker[];
@@ -128,6 +141,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   isGlobalAdmin,
   blockedUids,
   searchQuery = '',
+  showSystemNotices = true,
   icebreakers,
   activeMute,
   customStickers,
@@ -153,6 +167,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
 
   const [stickersOpen, setStickersOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [videoModal, setVideoModal] = useState<{ url: string; senderName: string } | null>(null);
   const [imageModal, setImageModal] = useState<{
     url: string;
@@ -161,12 +176,35 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  // Voice Note Recording State (WhatsApp-style)
+  const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'paused'>('idle');
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [meterBars, setMeterBars] = useState<number[]>(() => Array(16).fill(22));
+  const [canPauseAudio, setCanPauseAudio] = useState(false);
+
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const openMenuRef = useRef<HTMLDivElement | null>(null);
+  const attachMenuRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const hasScrolledInitiallyRef = useRef(false);
   const typingTimeoutRef = useRef<number | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordStreamRef = useRef<MediaStream | null>(null);
+  const recordChunksRef = useRef<BlobPart[]>([]);
+  const recordBytesRef = useRef(0);
+  const recordMimeRef = useRef('');
+  const recordActionRef = useRef<'send' | 'cancel'>('send');
+  const recordElapsedMsRef = useRef(0);
+  const recordLastTickRef = useRef(0);
+  const recordTimerRef = useRef<number | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRafRef = useRef<number | null>(null);
+  const micPressStartRef = useRef<number>(0);
+  const micHoldingRef = useRef<boolean>(false);
+  const replyToRef = useRef<ReplyPayload | null>(null);
+  replyToRef.current = replyTo;
 
   const canModerate = isGlobalAdmin || (Boolean(roomHostUid) && roomHostUid === currentUid);
 
@@ -183,6 +221,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   const visibleMessages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return messages.filter((msg) => {
+      if (msg.type === 'system' && !showSystemNotices) return false;
       if (blockedUids.has(msg.senderUid)) return false;
       if (msg.expiresAt && msg.expiresAt.toMillis() < nowMs) return false;
       if (!q) return true;
@@ -191,7 +230,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       const inSticker = (msg.sticker?.label || '').toLowerCase().includes(q);
       return inText || inSender || inSticker;
     });
-  }, [messages, blockedUids, searchQuery, nowMs]);
+  }, [messages, blockedUids, searchQuery, showSystemNotices, nowMs]);
 
   useEffect(() => {
     if (!searchQuery.trim()) {
@@ -226,6 +265,278 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       document.removeEventListener('mousedown', handleMouseDown);
     };
   }, [openMenuId]);
+
+  // Dismiss WhatsApp attachment tray on Escape or outside click
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAttachMenuOpen(false);
+    };
+    const handleMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (attachMenuRef.current?.contains(target)) return;
+      if (target?.closest('[data-attach-trigger="true"]')) return;
+      setAttachMenuOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleMouseDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleMouseDown);
+    };
+  }, [attachMenuOpen]);
+
+  // Auto-size textarea smoothly up to ~4 lines
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+  }, [draft]);
+
+  const cleanupAudioRecordingResources = () => {
+    if (recordTimerRef.current) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (analyserRafRef.current) {
+      window.cancelAnimationFrame(analyserRafRef.current);
+      analyserRafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    if (recordStreamRef.current) {
+      recordStreamRef.current.getTracks().forEach((t) => t.stop());
+      recordStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    recordChunksRef.current = [];
+    recordBytesRef.current = 0;
+    recordElapsedMsRef.current = 0;
+    micHoldingRef.current = false;
+    setRecordingState('idle');
+    setRecordingSec(0);
+    setMeterBars(Array(16).fill(22));
+  };
+
+  // Handle hold-to-record release even after composer switches into active recording bar
+  useEffect(() => {
+    const handleWindowPointerUp = () => {
+      if (!micHoldingRef.current) return;
+      micHoldingRef.current = false;
+      const heldMs = Date.now() - micPressStartRef.current;
+      if (heldMs >= 650 && mediaRecorderRef.current?.state === 'recording') {
+        finishVoiceRecording('send');
+      }
+    };
+    window.addEventListener('pointerup', handleWindowPointerUp);
+    window.addEventListener('pointercancel', handleWindowPointerUp);
+    return () => {
+      window.removeEventListener('pointerup', handleWindowPointerUp);
+      window.removeEventListener('pointercancel', handleWindowPointerUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Cleanup active recording if user leaves the chat
+  useEffect(() => {
+    return () => {
+      recordActionRef.current = 'cancel';
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore stop error on unmount
+        }
+      }
+      cleanupAudioRecordingResources();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const finishVoiceRecording = (action: 'send' | 'cancel') => {
+    recordActionRef.current = action;
+    const rec = mediaRecorderRef.current;
+    if (!rec || rec.state === 'inactive') {
+      cleanupAudioRecordingResources();
+      return;
+    }
+    if (rec.state === 'recording') {
+      recordElapsedMsRef.current += Date.now() - recordLastTickRef.current;
+    }
+    try {
+      rec.stop();
+    } catch {
+      cleanupAudioRecordingResources();
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    if (recordingState !== 'idle' || sending || isCurrentlyMuted) return;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setComposerError('Voice recording is not supported in this browser.');
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined') {
+      setComposerError('Audio recording is not supported in this browser.');
+      return;
+    }
+
+    setComposerError(null);
+    setAttachMenuOpen(false);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: false,
+      });
+
+      const mimeType = pickSupportedAudioMimeType();
+      const options: MediaRecorderOptions = { audioBitsPerSecond: 24_000 };
+      if (mimeType) options.mimeType = mimeType;
+
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream, options);
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
+
+      recordStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      recordChunksRef.current = [];
+      recordBytesRef.current = 0;
+      recordMimeRef.current = recorder.mimeType || mimeType || 'audio/webm';
+      recordActionRef.current = 'send';
+      recordElapsedMsRef.current = 0;
+      recordLastTickRef.current = Date.now();
+      setCanPauseAudio(typeof recorder.pause === 'function' && typeof recorder.resume === 'function');
+      setRecordingSec(0);
+      setRecordingState('recording');
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordChunksRef.current.push(ev.data);
+          recordBytesRef.current += ev.data.size;
+          // Auto-stop safely before exceeding Firestore's base64 document ceiling (~490KB raw)
+          if (recordBytesRef.current >= 490_000 && recorder.state !== 'inactive') {
+            finishVoiceRecording('send');
+          }
+        }
+      };
+
+      recorder.onstop = async () => {
+        const shouldSend = recordActionRef.current === 'send';
+        const chunks = [...recordChunksRef.current];
+        const mime = recordMimeRef.current || 'audio/webm';
+        const elapsedSec = Math.max(1, Math.round(recordElapsedMsRef.current / 1000));
+        cleanupAudioRecordingResources();
+
+        if (!shouldSend || chunks.length === 0) return;
+        setSending(true);
+        setComposerError(null);
+        try {
+          const blob = new Blob(chunks, { type: mime.split(';')[0] || 'audio/webm' });
+          const { dataUrl, durationSec } = await prepareAudioBlobForChat(blob, elapsedSec, 720000);
+          await onSendMessage({
+            type: 'audio',
+            mediaUrl: dataUrl,
+            mediaDurationSec: durationSec,
+            replyTo: replyToRef.current || undefined,
+          });
+          setReplyTo(null);
+        } catch (err) {
+          setComposerError(err instanceof Error ? err.message : 'Could not send voice message.');
+        } finally {
+          setSending(false);
+        }
+      };
+
+      recorder.onerror = () => {
+        cleanupAudioRecordingResources();
+        setComposerError('Audio recording stopped unexpectedly. Please try again.');
+      };
+
+      recorder.start(250);
+
+      // Live timer tick (max 120s)
+      recordTimerRef.current = window.setInterval(() => {
+        const rec = mediaRecorderRef.current;
+        if (!rec || rec.state !== 'recording') return;
+        const totalMs = recordElapsedMsRef.current + (Date.now() - recordLastTickRef.current);
+        const sec = Math.floor(totalMs / 1000);
+        setRecordingSec(sec);
+        if (sec >= 120) {
+          finishVoiceRecording('send');
+        }
+      }, 250);
+
+      // Live microphone waveform meter
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          audioCtxRef.current = ctx;
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 64;
+          source.connect(analyser);
+          const dataArray = new Uint8Array(analyser.frequencyBinCount);
+          let lastSample = 0;
+
+          const sampleLoop = (ts: number) => {
+            if (!audioCtxRef.current) return;
+            if (ts - lastSample >= 75) {
+              lastSample = ts;
+              const rec = mediaRecorderRef.current;
+              if (rec && rec.state === 'recording') {
+                analyser.getByteFrequencyData(dataArray);
+                let sum = 0;
+                for (let i = 0; i < dataArray.length; i += 1) sum += dataArray[i];
+                const avg = sum / Math.max(1, dataArray.length);
+                const level = Math.min(100, Math.max(18, Math.round((avg / 140) * 100)));
+                setMeterBars((prev) => [...prev.slice(1), level]);
+              }
+            }
+            analyserRafRef.current = window.requestAnimationFrame(sampleLoop);
+          };
+          analyserRafRef.current = window.requestAnimationFrame(sampleLoop);
+        }
+      } catch {
+        // AudioContext meter is optional; recording still works without it
+      }
+    } catch (err) {
+      cleanupAudioRecordingResources();
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.toLowerCase().includes('denied') || msg.toLowerCase().includes('notallowed')) {
+        setComposerError('Microphone access was denied. Please allow mic access to send voice notes.');
+      } else {
+        setComposerError('Could not access microphone. Please check your device settings.');
+      }
+    }
+  };
+
+  const togglePauseVoiceRecording = () => {
+    const rec = mediaRecorderRef.current;
+    if (!rec) return;
+    if (rec.state === 'recording' && typeof rec.pause === 'function') {
+      recordElapsedMsRef.current += Date.now() - recordLastTickRef.current;
+      rec.pause();
+      setRecordingState('paused');
+    } else if (rec.state === 'paused' && typeof rec.resume === 'function') {
+      recordLastTickRef.current = Date.now();
+      rec.resume();
+      setRecordingState('recording');
+    }
+  };
 
   const triggerTyping = (val: string) => {
     if (!onTypingChange) return;
@@ -274,15 +585,25 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     setComposerError(null);
     setSending(true);
     try {
-      const compressed = await compressImageFile(file, 720, 0.78, 350000);
-      await onSendMessage({
-        type: 'photo',
-        mediaUrl: compressed,
-        replyTo: replyTo || undefined,
-      });
+      if (file.type.startsWith('video/')) {
+        const { dataUrl, durationSec } = await prepareVideoFileForChat(file, 700000);
+        await onSendMessage({
+          type: 'video',
+          mediaUrl: dataUrl,
+          mediaDurationSec: durationSec,
+          replyTo: replyTo || undefined,
+        });
+      } else {
+        const compressed = await compressImageFile(file, 720, 0.78, 350000);
+        await onSendMessage({
+          type: 'photo',
+          mediaUrl: compressed,
+          replyTo: replyTo || undefined,
+        });
+      }
       setReplyTo(null);
     } catch (err) {
-      setComposerError(err instanceof Error ? err.message : 'Failed to upload photo.');
+      setComposerError(err instanceof Error ? err.message : 'Failed to upload media.');
     } finally {
       setSending(false);
     }
@@ -323,7 +644,13 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
           onClick={() => setVideoModal({ url: msg.mediaUrl!, senderName: msg.senderName })}
           className="relative group rounded-2xl overflow-hidden w-[250px] sm:w-[340px] lg:w-[380px] aspect-video bg-black flex items-center justify-center border border-black/15 cursor-pointer"
         >
-          <video src={msg.mediaUrl} className="w-full h-full object-cover opacity-80" muted playsInline />
+          <video
+            src={msg.mediaUrl}
+            preload="metadata"
+            className="w-full h-full object-cover opacity-80"
+            muted
+            playsInline
+          />
           <div className="absolute inset-0 flex items-center justify-center">
             <div className="w-12 h-12 rounded-full bg-white/90 text-neutral-900 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
               <Play className="w-5 h-5 fill-current ml-0.5" />
@@ -333,6 +660,17 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
             {msg.mediaDurationSec || 5}s video
           </span>
         </button>
+      );
+    }
+
+    if (msg.type === 'audio' && msg.mediaUrl) {
+      return (
+        <VoiceMessageBubble
+          messageId={msg.id}
+          audioUrl={msg.mediaUrl}
+          durationSec={msg.mediaDurationSec}
+          isSelf={isSelf}
+        />
       );
     }
 
@@ -426,8 +764,68 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
             const sameSenderAsPrev =
               !showDaySep &&
               prev &&
+              prev.type !== 'system' &&
               prev.senderUid === msg.senderUid &&
               msgDate.getTime() - (prevDate?.getTime() || 0) < 180000;
+
+            if (msg.type === 'system') {
+              const rawText = (msg.text || '').trim();
+              const isLeaveNotice = rawText.toLowerCase().includes('left');
+              const suffix = rawText.toLowerCase().startsWith(msg.senderName.toLowerCase())
+                ? rawText.slice(msg.senderName.length).trim()
+                : isLeaveNotice
+                ? 'left the group'
+                : 'joined the group';
+
+              return (
+                <React.Fragment key={msg.id}>
+                  {showDaySep ? (
+                    <div className="flex justify-center py-2">
+                      <span className="px-3 py-1 rounded-full bg-[var(--nook-surface)] border border-[var(--nook-border)] text-[11px] font-medium text-[var(--nook-text-muted)]">
+                        {dayLabel}
+                      </span>
+                    </div>
+                  ) : null}
+
+                  <div className="flex justify-center py-1">
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--nook-surface-muted)]/90 border border-[var(--nook-border)] text-[11px] text-[var(--nook-text-muted)] max-w-[92%]">
+                      {isLeaveNotice ? (
+                        <UserMinus className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                      ) : (
+                        <UserPlus className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {!isSelf && onSelectPerson ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSelectPerson({
+                                uid: msg.senderUid,
+                                guestName: msg.senderName,
+                                themeIndex: msg.senderThemeIndex,
+                                photoDataUrl: msg.senderPhoto,
+                                isRegistered: msg.senderIsRegistered,
+                              })
+                            }
+                            className="font-semibold text-[var(--nook-text)] hover:underline cursor-pointer"
+                          >
+                            {highlightText(msg.senderName, searchQuery)}
+                          </button>
+                        ) : (
+                          <span className="font-semibold text-[var(--nook-text)]">
+                            {highlightText(msg.senderName, searchQuery)}
+                          </span>
+                        )}{' '}
+                        <span>{highlightText(suffix, searchQuery)}</span>
+                      </span>
+                      <span className="text-[10px] font-mono-tabular opacity-75 shrink-0">
+                        · {msgDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+                  </div>
+                </React.Fragment>
+              );
+            }
 
             const seenNames = Object.entries(msg.seenBy || {})
               .filter(([uid]) => uid !== currentUid && !blockedUids.has(uid))
@@ -556,7 +954,14 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                           >
                             <p className="font-semibold text-[11px]">{msg.replyTo.senderName}</p>
                             <p className="truncate max-w-[220px]">
-                              {msg.replyTo.text || `[${msg.replyTo.type}]`}
+                              {msg.replyTo.text ||
+                                (msg.replyTo.type === 'audio'
+                                  ? 'Voice message'
+                                  : msg.replyTo.type === 'photo'
+                                  ? 'Photo'
+                                  : msg.replyTo.type === 'video'
+                                  ? 'Video'
+                                  : `[${msg.replyTo.type}]`)}
                             </p>
                           </div>
                         ) : null}
@@ -653,7 +1058,16 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                                   setReplyTo({
                                     id: msg.id,
                                     senderName: msg.senderName,
-                                    text: (msg.text || `[${msg.type}]`).slice(0, 150),
+                                    text: (
+                                      msg.text ||
+                                      (msg.type === 'audio'
+                                        ? `Voice message (${formatAudioClock(msg.mediaDurationSec || 1)})`
+                                        : msg.type === 'photo'
+                                        ? 'Photo'
+                                        : msg.type === 'video'
+                                        ? 'Video'
+                                        : `[${msg.type}]`)
+                                    ).slice(0, 150),
                                     type: msg.type,
                                   });
                                   setOpenMenuId(null);
@@ -763,9 +1177,9 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         </div>
       </div>
 
-      {/* Composer or Muted Banner (WhatsApp-style spacious single row) */}
-      <div className="border-t border-[var(--nook-border)] bg-[var(--nook-surface)] px-2 sm:px-6 py-2 sm:py-2.5 shrink-0">
-        <div className="max-w-5xl mx-auto w-full">
+      {/* Fixed WhatsApp-Style Bottom Composer Bar */}
+      <div className="relative border-t border-[var(--nook-border)] bg-[var(--nook-surface)] px-2 sm:px-5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shrink-0">
+        <div className="max-w-5xl mx-auto w-full relative">
         {isCurrentlyMuted ? (
           <div className="rounded-2xl p-3.5 bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -785,6 +1199,84 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
           </div>
         ) : (
           <div className="space-y-2">
+            {/* WhatsApp-Style Floating Attachment Options Sheet (anchored directly above bottom bar) */}
+            {attachMenuOpen ? (
+              <div
+                ref={attachMenuRef}
+                className="absolute bottom-full left-0 right-0 sm:left-auto sm:right-12 sm:w-[340px] mb-2.5 z-40 rounded-2xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl p-3"
+              >
+                <div className="grid grid-cols-4 gap-2">
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      galleryInputRef.current?.click();
+                    }}
+                    className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-xl hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
+                  >
+                    <span className="w-11 h-11 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                      <ImagePlus className="w-5 h-5" />
+                    </span>
+                    <span className="text-[11px] font-medium text-[var(--nook-text)] whitespace-nowrap">
+                      Gallery
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      setCameraOpen(true);
+                    }}
+                    className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-xl hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
+                  >
+                    <span className="w-11 h-11 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+                      <Camera className="w-5 h-5" />
+                    </span>
+                    <span className="text-[11px] font-medium text-[var(--nook-text)] whitespace-nowrap">
+                      Camera
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      setStickersOpen(true);
+                    }}
+                    className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-xl hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
+                  >
+                    <span className="w-11 h-11 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                      <Smile className="w-5 h-5" />
+                    </span>
+                    <span className="text-[11px] font-medium text-[var(--nook-text)] whitespace-nowrap">
+                      Stickers
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      void startVoiceRecording();
+                    }}
+                    className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-xl hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
+                  >
+                    <span className="w-11 h-11 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                      <Mic className="w-5 h-5" />
+                    </span>
+                    <span className="text-[11px] font-medium text-[var(--nook-text)] whitespace-nowrap">
+                      Audio
+                    </span>
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             {replyTo ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs">
                 <div className="min-w-0">
@@ -807,89 +1299,221 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
             ) : null}
 
             {composerError ? (
-              <div className="text-xs text-red-600 dark:text-red-400 px-1">{composerError}</div>
+              <div className="flex items-center justify-between gap-2 text-xs text-red-600 dark:text-red-400 px-1">
+                <span>{composerError}</span>
+                <button
+                  type="button"
+                  onClick={() => setComposerError(null)}
+                  className="p-0.5 hover:opacity-75 cursor-pointer shrink-0"
+                  aria-label="Dismiss error"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             ) : null}
 
-            <div className="flex items-center gap-1 sm:gap-2">
-              {/* Inline WhatsApp-style Attachment Controls */}
-              <div className="flex items-center gap-0 sm:gap-1 shrink-0">
+            {/* Active Voice Note Recording Bar (WhatsApp-style) OR Standard WhatsApp Input Row */}
+            {recordingState !== 'idle' ? (
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={sending}
-                  onClick={() => setStickersOpen(true)}
-                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
-                  title="Stickers & GIFs"
-                  aria-label="Stickers and GIFs"
+                  onClick={() => finishVoiceRecording('cancel')}
+                  className="w-11 h-11 rounded-full flex items-center justify-center text-red-600 dark:text-red-400 bg-red-500/10 hover:bg-red-500/20 transition-colors cursor-pointer shrink-0"
+                  title="Discard voice recording"
+                  aria-label="Discard voice recording"
                 >
-                  <Smile className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+                  <Trash2 className="w-5 h-5" />
                 </button>
-                <button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => galleryInputRef.current?.click()}
-                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
-                  title="Share photo from gallery"
-                  aria-label="Share photo from gallery"
-                >
-                  <ImagePlus className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => setCameraOpen(true)}
-                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer"
-                  title="Take photo with camera"
-                  aria-label="Take photo with camera"
-                >
-                  <Camera className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
-                </button>
-              </div>
 
-              <div className="flex-1 relative min-w-0">
-                <textarea
-                  ref={composerRef}
-                  rows={1}
-                  maxLength={500}
-                  value={draft}
-                  onChange={(e) => {
-                    setDraft(e.target.value);
-                    triggerTyping(e.target.value);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void handleSendText();
-                    }
-                  }}
-                  placeholder="Message…"
-                  className="block w-full min-h-[40px] sm:min-h-[44px] max-h-32 px-3 sm:px-4 py-2 sm:py-2.5 rounded-3xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-sm sm:text-[15px] leading-snug focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] resize-none"
-                />
-                {draft.length >= 400 ? (
-                  <span className="absolute right-3 bottom-1.5 text-[10px] font-mono-tabular text-[var(--nook-text-muted)]">
-                    {draft.length}/500
+                <div className="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-[26px] bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] flex items-center gap-2.5">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      recordingState === 'recording'
+                        ? 'bg-red-500 animate-pulse'
+                        : 'bg-amber-500'
+                    }`}
+                  />
+                  <span className="font-mono-tabular text-sm font-semibold text-[var(--nook-text)] shrink-0">
+                    {formatAudioClock(recordingSec)}
                   </span>
-                ) : null}
+
+                  {/* Live Microphone Level Waveform */}
+                  <div className="flex-1 h-6 flex items-center gap-[3px] overflow-hidden" aria-hidden="true">
+                    {meterBars.map((level, idx) => (
+                      <span
+                        key={idx}
+                        className={`flex-1 rounded-full transition-all duration-100 ${
+                          recordingState === 'recording'
+                            ? 'bg-[var(--nook-primary)]'
+                            : 'bg-[var(--nook-text-muted)]/45'
+                        }`}
+                        style={{ height: `${level}%` }}
+                      />
+                    ))}
+                  </div>
+
+                  {canPauseAudio ? (
+                    <button
+                      type="button"
+                      onClick={togglePauseVoiceRecording}
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--nook-text)] hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                      title={recordingState === 'recording' ? 'Pause recording' : 'Resume recording'}
+                      aria-label={recordingState === 'recording' ? 'Pause recording' : 'Resume recording'}
+                    >
+                      {recordingState === 'recording' ? (
+                        <Pause className="w-4 h-4" />
+                      ) : (
+                        <Mic className="w-4 h-4 text-red-500" />
+                      )}
+                    </button>
+                  ) : null}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => finishVoiceRecording('send')}
+                  className="w-11 h-11 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] flex items-center justify-center shadow-xs hover:opacity-95 active:scale-95 transition-transform disabled:opacity-50 cursor-pointer shrink-0"
+                  title="Send voice message"
+                  aria-label="Send voice message"
+                >
+                  <Send className="w-[18px] h-[18px] ml-0.5" />
+                </button>
               </div>
+            ) : (
+              <div className="flex items-end gap-1.5 sm:gap-2">
+                {/* Unified WhatsApp-Style Rounded Input Pill with Built-in Options */}
+                <div className="flex-1 min-w-0 flex items-end gap-0.5 sm:gap-1 rounded-[26px] bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] px-1.5 py-1 min-h-[44px] focus-within:ring-2 focus-within:ring-[var(--nook-primary)]/40 focus-within:border-[var(--nook-primary)]/50 transition-shadow">
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      setStickersOpen(true);
+                    }}
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer shrink-0"
+                    title="Stickers & GIFs"
+                    aria-label="Stickers and GIFs"
+                  >
+                    <Smile className="w-5 h-5" />
+                  </button>
 
-              <button
-                type="button"
-                disabled={sending || !draft.trim()}
-                onClick={() => void handleSendText()}
-                className="w-10 h-10 sm:w-auto sm:h-[44px] sm:px-5 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 disabled:opacity-45 cursor-pointer shrink-0"
-                aria-label="Send message"
-              >
-                <Send className="w-4 h-4" />
-                <span className="hidden sm:inline">Send</span>
-              </button>
+                  <div className="flex-1 relative min-w-0 flex items-center">
+                    <textarea
+                      ref={composerRef}
+                      rows={1}
+                      maxLength={500}
+                      value={draft}
+                      onChange={(e) => {
+                        setDraft(e.target.value);
+                        triggerTyping(e.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          void handleSendText();
+                        }
+                      }}
+                      placeholder={sending ? 'Sending…' : 'Message'}
+                      className="block w-full max-h-28 px-1.5 py-1.5 bg-transparent text-[15px] leading-snug text-[var(--nook-text)] placeholder:text-[var(--nook-text-muted)] focus:outline-none resize-none"
+                    />
+                    {draft.length >= 400 ? (
+                      <span className="absolute right-1 bottom-0.5 text-[10px] font-mono-tabular text-[var(--nook-text-muted)]">
+                        {draft.length}/500
+                      </span>
+                    ) : null}
+                  </div>
 
-              <input
-                ref={galleryInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => void handleGalleryUpload(e)}
-              />
-            </div>
+                  {/* Attachment Paperclip Button (opens WhatsApp-style tray) */}
+                  <button
+                    type="button"
+                    data-attach-trigger="true"
+                    disabled={sending}
+                    onClick={() => setAttachMenuOpen((o) => !o)}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                      attachMenuOpen
+                        ? 'text-[var(--nook-primary)] bg-[var(--nook-primary-soft)]'
+                        : 'text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
+                    title="Attach photo, video, sticker, or audio"
+                    aria-label="Attach media"
+                    aria-expanded={attachMenuOpen}
+                  >
+                    <Paperclip className="w-[19px] h-[19px]" />
+                  </button>
+
+                  {/* Quick Camera Icon inside pill when message input is empty (just like WhatsApp) */}
+                  {!draft.trim() ? (
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => {
+                        setAttachMenuOpen(false);
+                        setCameraOpen(true);
+                      }}
+                      className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--nook-text-muted)] hover:text-[var(--nook-primary)] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer shrink-0"
+                      title="Take photo with camera"
+                      aria-label="Take photo with camera"
+                    >
+                      <Camera className="w-5 h-5" />
+                    </button>
+                  ) : null}
+                </div>
+
+                {/* Right Circular WhatsApp Action Button: Send when typing, Mic when empty */}
+                {draft.trim() ? (
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => void handleSendText()}
+                    className="w-11 h-11 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] flex items-center justify-center shadow-xs hover:opacity-95 active:scale-95 transition-transform disabled:opacity-45 cursor-pointer shrink-0"
+                    title="Send message"
+                    aria-label="Send message"
+                  >
+                    <Send className="w-[18px] h-[18px] ml-0.5" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0 && e.pointerType === 'mouse') return;
+                      micPressStartRef.current = Date.now();
+                      micHoldingRef.current = true;
+                      void startVoiceRecording();
+                    }}
+                    onPointerUp={() => {
+                      if (!micHoldingRef.current) return;
+                      micHoldingRef.current = false;
+                      const heldMs = Date.now() - micPressStartRef.current;
+                      // Hold-to-record (>= 650ms) sends on release; quick tap keeps recording hands-free!
+                      if (heldMs >= 650 && mediaRecorderRef.current?.state === 'recording') {
+                        finishVoiceRecording('send');
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        void startVoiceRecording();
+                      }
+                    }}
+                    className="w-11 h-11 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] flex items-center justify-center shadow-xs hover:opacity-95 active:scale-95 transition-transform disabled:opacity-45 cursor-pointer shrink-0 select-none touch-none"
+                    title="Tap or hold to record voice message"
+                    aria-label="Record voice message"
+                  >
+                    <Mic className="w-5 h-5" />
+                  </button>
+                )}
+
+                <input
+                  ref={galleryInputRef}
+                  type="file"
+                  accept="image/*,video/*"
+                  className="hidden"
+                  onChange={(e) => void handleGalleryUpload(e)}
+                />
+              </div>
+            )}
           </div>
         )}
         </div>

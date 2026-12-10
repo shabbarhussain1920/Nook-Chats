@@ -2,9 +2,13 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Ban,
+  Bell,
+  BellOff,
+  LogOut,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Phone,
   Search,
   Trash2,
   Users,
@@ -43,6 +47,9 @@ interface RoomChatViewProps {
   totalUnread: number;
   inVideoStage: boolean;
   sidebarCollapsed: boolean;
+  showJoinLeaveAlerts: boolean;
+  onToggleJoinLeaveAlerts: () => void;
+  onLeaveRoom: () => void;
   onToggleSidebar: () => void;
   onToggleVideoStage: (next: boolean) => void;
   onBackToHub: () => void;
@@ -109,6 +116,9 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
   totalUnread,
   inVideoStage,
   sidebarCollapsed,
+  showJoinLeaveAlerts,
+  onToggleJoinLeaveAlerts,
+  onLeaveRoom,
   onToggleSidebar,
   onToggleVideoStage,
   onBackToHub,
@@ -134,6 +144,7 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [participantsOpen, setParticipantsOpen] = useState(false);
   const [expandedVideo, setExpandedVideo] = useState(false);
+  const [stageInitialVideo, setStageInitialVideo] = useState(true);
 
   const visibleOnlineMembers = useMemo(
     () => members.filter((m) => m.isOnline && !blockedUids.has(m.uid)),
@@ -152,13 +163,14 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     if (!q) return 0;
     return messages.filter((msg) => {
+      if (msg.type === 'system' && !showJoinLeaveAlerts) return false;
       if (blockedUids.has(msg.senderUid)) return false;
       return (
         (msg.text || '').toLowerCase().includes(q) ||
         msg.senderName.toLowerCase().includes(q)
       );
     }).length;
-  }, [messages, searchQuery, blockedUids]);
+  }, [messages, searchQuery, blockedUids, showJoinLeaveAlerts]);
 
   const icebreakers =
     FEATURED_ROOMS.find((r) => r.id === room.id)?.icebreakers || DEFAULT_ICEBREAKERS;
@@ -168,8 +180,12 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
 
   const roomAccent = BADGE_THEMES[room.themeIndex]?.swatch || '#C85A32';
 
-  const handleToggleStage = (next: boolean) => {
-    if (!next) setExpandedVideo(false);
+  const handleToggleStage = (next: boolean, withVideo: boolean = true) => {
+    if (!next) {
+      setExpandedVideo(false);
+    } else {
+      setStageInitialVideo(withVideo);
+    }
     onToggleVideoStage(next);
   };
 
@@ -282,20 +298,73 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
 
             <div className="flex items-center gap-1.5">
               {room.videoEnabled ? (
-                <button
-                  type="button"
-                  onClick={() => handleToggleStage(!inVideoStage)}
-                  className={`inline-flex items-center gap-1.5 h-8 md:h-9 px-2.5 md:px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                    inVideoStage
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] hover:opacity-90'
-                  }`}
-                  title={inVideoStage ? 'Leave video stage' : 'Join video stage'}
-                >
-                  <Video className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
-                  <span>{inVideoStage ? 'On Video' : 'Video'}</span>
-                </button>
+                inVideoStage ? (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleStage(false)}
+                    className="inline-flex items-center gap-1.5 h-8 md:h-9 px-2.5 md:px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-emerald-600 text-white"
+                    title="Leave live call"
+                  >
+                    {stageInitialVideo ? (
+                      <Video className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                    ) : (
+                      <Phone className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                    )}
+                    <span>In Call</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleStage(true, false)}
+                      className="inline-flex items-center gap-1.5 h-8 md:h-9 px-2.5 md:px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-[var(--nook-text)] hover:opacity-85"
+                      title="Join group call with voice only (no video)"
+                    >
+                      <Phone className="w-3.5 h-3.5 md:w-4 md:h-4 text-[var(--nook-primary)] shrink-0" />
+                      <span>Voice</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleStage(true, true)}
+                      className="inline-flex items-center gap-1.5 h-8 md:h-9 px-2.5 md:px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-[var(--nook-primary-soft)] text-[var(--nook-primary)] hover:opacity-90"
+                      title="Join group call with video"
+                    >
+                      <Video className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                      <span>Video</span>
+                    </button>
+                  </>
+                )
               ) : null}
+
+              <button
+                type="button"
+                onClick={onToggleJoinLeaveAlerts}
+                className={`inline-flex items-center justify-center gap-1 h-8 md:h-9 px-2 md:px-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors shrink-0 ${
+                  showJoinLeaveAlerts
+                    ? 'bg-[var(--nook-primary-soft)] border-[var(--nook-primary)]/30 text-[var(--nook-primary)]'
+                    : 'bg-[var(--nook-surface-muted)] border-[var(--nook-border)] text-[var(--nook-text-muted)]'
+                }`}
+                title={
+                  showJoinLeaveAlerts
+                    ? 'Join & leave chat alerts are ON (click to turn off)'
+                    : 'Join & leave chat alerts are OFF (click to turn on)'
+                }
+                aria-label={
+                  showJoinLeaveAlerts
+                    ? 'Disable join and leave chat notifications'
+                    : 'Enable join and leave chat notifications'
+                }
+                aria-pressed={showJoinLeaveAlerts}
+              >
+                {showJoinLeaveAlerts ? (
+                  <Bell className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                ) : (
+                  <BellOff className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                )}
+                <span className="hidden xl:inline">
+                  {showJoinLeaveAlerts ? 'Alerts On' : 'Alerts Off'}
+                </span>
+              </button>
 
               {canDeleteRoom ? (
                 <button
@@ -306,9 +375,20 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
                   aria-label="Delete room"
                 >
                   <Trash2 className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
-                  <span>Delete</span>
+                  <span className="hidden sm:inline">Delete</span>
                 </button>
               ) : null}
+
+              <button
+                type="button"
+                onClick={onLeaveRoom}
+                className="inline-flex items-center justify-center gap-1 h-8 md:h-9 px-2.5 rounded-xl bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-xs font-semibold hover:bg-red-500/10 hover:text-red-700 dark:hover:text-red-300 hover:border-red-500/30 cursor-pointer transition-colors whitespace-nowrap"
+                title="Leave this group"
+                aria-label="Leave this group"
+              >
+                <LogOut className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                <span>Leave</span>
+              </button>
 
               <button
                 type="button"
@@ -373,6 +453,7 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
             currentPhoto={profile.photoDataUrl}
             stageMembers={members}
             blockedUids={blockedUids}
+            initialVideoEnabled={stageInitialVideo}
             expandedVideo={expandedVideo}
             onToggleExpandVideo={() => setExpandedVideo((v) => !v)}
             onLeaveStage={() => handleToggleStage(false)}
@@ -393,6 +474,7 @@ export const RoomChatView: React.FC<RoomChatViewProps> = ({
             isGlobalAdmin={isGlobalAdmin}
             blockedUids={blockedUids}
             searchQuery={searchQuery}
+            showSystemNotices={showJoinLeaveAlerts}
             icebreakers={icebreakers}
             activeMute={activeMute}
             customStickers={customStickers}

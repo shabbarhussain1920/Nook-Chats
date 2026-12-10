@@ -1,7 +1,7 @@
 import { Timestamp } from 'firebase/firestore';
 
 export type RoomIconType = 'chat' | 'code' | 'music' | 'coffee' | 'sparkles' | 'sports' | 'heart';
-export type MessageType = 'text' | 'photo' | 'video' | 'gif' | 'sticker';
+export type MessageType = 'text' | 'photo' | 'video' | 'audio' | 'gif' | 'sticker' | 'system';
 export type StickerKind = 'badge' | 'photo';
 export type StickerShape = 'pill' | 'round' | 'badge';
 export type ReportReason = 'Spam' | 'Harassment' | 'Inappropriate content' | 'Hate speech' | 'Other';
@@ -55,6 +55,7 @@ export interface Room {
   icon: RoomIconType;
   themeIndex: number;
   videoEnabled: boolean;
+  notifyJoinLeave?: boolean;
   isFeatured: boolean;
   isActive: boolean;
   hostUid: string;
@@ -131,6 +132,16 @@ export interface ChatMessage {
   updatedAt?: Timestamp;
 }
 
+export interface DirectChatActiveCall {
+  callId: string;
+  callerUid: string;
+  calleeUid: string;
+  callerName: string;
+  mode: 'audio' | 'video';
+  status: 'ringing' | 'connected' | 'ended' | 'declined';
+  startedAtMs: number;
+}
+
 export interface DirectChat {
   id: string;
   participants: string[];
@@ -145,6 +156,7 @@ export interface DirectChat {
   status: 'pending' | 'active' | 'declined';
   lastMessageText?: string;
   lastMessageAt?: Timestamp;
+  activeCall?: DirectChatActiveCall | null;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
