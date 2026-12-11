@@ -63,12 +63,27 @@ service cloud.firestore {
       return id is string && id.size() == 64 && id.matches('^[a-f0-9]+$');
     }
 
+    function isValidSessionToken(token) {
+      return token is string && token.size() == 35 && token.matches('^gs_[a-f0-9]{32}$');
+    }
+
+    function isValidTtl24h(expiresAt) {
+      return expiresAt is timestamp
+        && expiresAt > request.time
+        && expiresAt <= request.time + duration.value(24, 'h') + duration.value(15, 'm');
+    }
+
+    function isExpiredRecord(data) {
+      return (('expiresAt' in data) && data.expiresAt <= request.time)
+        || (!('expiresAt' in data) && data.createdAt + duration.value(24, 'h') <= request.time);
+    }
+
     // ====================
     // Validation Blueprints
     // ====================
     function isValidPublicProfile(data, userId) {
       return data.keys().hasAll(['uid', 'guestName', 'themeIndex', 'isRegistered', 'isPublic', 'isOnline', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'guestName', 'nookId', 'themeIndex', 'photoDataUrl', 'statusText', 'friendCount', 'isRegistered', 'isPublic', 'isOnline', 'lastSeenAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'guestName', 'nookId', 'themeIndex', 'photoDataUrl', 'statusText', 'friendCount', 'isRegistered', 'isPublic', 'isOnline', 'sessionToken', 'expiresAt', 'lastSeenAt', 'createdAt', 'updatedAt'])
         && data.uid == userId
         && data.uid == request.auth.uid
         && isValidGuestName(data.guestName)
@@ -82,6 +97,8 @@ service cloud.firestore {
         && data.isPublic is bool
         && data.isPublic == true
         && data.isOnline is bool
+        && (!('sessionToken' in data) || (data.sessionToken is string && (data.sessionToken.size() == 0 || (data.isRegistered == false && isValidSessionToken(data.sessionToken)))))
+        && (!('expiresAt' in data) || data.expiresAt is timestamp)
         && (!('lastSeenAt' in data) || data.lastSeenAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -100,12 +117,28 @@ service cloud.firestore {
 
     function isValidUsernameClaim(data, usernameHash) {
       return data.keys().hasAll(['usernameHash', 'uid', 'createdAt'])
-        && data.keys().hasOnly(['usernameHash', 'uid', 'createdAt'])
+        && data.keys().hasOnly(['usernameHash', 'uid', 'sessionToken', 'expiresAt', 'createdAt'])
         && data.usernameHash == usernameHash
         && isValidHashId(data.usernameHash)
         && data.uid == request.auth.uid
         && isValidId(data.uid)
+        && (!('sessionToken' in data) || isValidSessionToken(data.sessionToken))
+        && (!('expiresAt' in data) || data.expiresAt is timestamp)
         && data.createdAt is timestamp;
+    }
+
+    function isValidGuestSession(data, sessionToken) {
+      return data.keys().hasAll(['sessionToken', 'uid', 'guestName', 'usernameHash', 'expiresAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['sessionToken', 'uid', 'guestName', 'usernameHash', 'expiresAt', 'createdAt', 'updatedAt'])
+        && data.sessionToken == sessionToken
+        && isValidSessionToken(data.sessionToken)
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && isValidGuestName(data.guestName)
+        && isValidHashId(data.usernameHash)
+        && data.expiresAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidEmailClaim(data, emailHash) {
@@ -484,6 +517,15 @@ service cloud.firestore {
         && isValidId(userId)
         && userId == request.auth.uid
         && isValidPublicProfile(incoming(), userId)
+        && (
+          incoming().isRegistered == true
+          || (
+            ('sessionToken' in incoming())
+            && isValidSessionToken(incoming().sessionToken)
+            && ('expiresAt' in incoming())
+            && isValidTtl24h(incoming().expiresAt)
+          )
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isSignedIn()
@@ -496,11 +538,11 @@ service cloud.firestore {
         && userId == request.auth.uid
         && (
           // Action: Owner updates display profile, unique Nook ID, one-liner status, or presence
-          incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'nookId', 'themeIndex', 'photoDataUrl', 'statusText', 'friendCount', 'isRegistered', 'isOnline', 'lastSeenAt', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'nookId', 'themeIndex', 'photoDataUrl', 'statusText', 'friendCount', 'isRegistered', 'isOnline', 'sessionToken', 'lastSeenAt', 'updatedAt'])
           // Action: Owner syncs public friend count
           || incoming().diff(existing()).affectedKeys().hasOnly(['friendCount', 'updatedAt'])
         );
-      allow delete: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || (!existing().isRegistered && isExpiredRecord(existing())) || isAdmin());
     }
 
     match /users/{userId}/private/{docId} {
@@ -953,9 +995,53 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidHashId(usernameHash)
         && isValidUsernameClaim(incoming(), usernameHash)
+        && ('sessionToken' in incoming())
+        && isValidSessionToken(incoming().sessionToken)
+        && ('expiresAt' in incoming())
+        && isValidTtl24h(incoming().expiresAt)
         && incoming().createdAt == request.time;
-      allow update: if false;
-      allow delete: if isSignedIn() && isValidHashId(usernameHash) && isAdmin();
+      allow update: if isSignedIn()
+        && isValidHashId(usernameHash)
+        && isValidUsernameClaim(incoming(), usernameHash)
+        && ('sessionToken' in incoming())
+        && isValidSessionToken(incoming().sessionToken)
+        && ('expiresAt' in incoming())
+        && isValidTtl24h(incoming().expiresAt)
+        && incoming().usernameHash == existing().usernameHash
+        && isExpiredRecord(existing())
+        && incoming().createdAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'sessionToken', 'expiresAt', 'createdAt']);
+      allow delete: if isSignedIn()
+        && isValidHashId(usernameHash)
+        && (existing().uid == request.auth.uid || isExpiredRecord(existing()) || isAdmin());
+    }
+
+    match /guestSessions/{sessionToken} {
+      allow get: if isSignedIn()
+        && isValidSessionToken(sessionToken)
+        && (resource == null || existing().uid == request.auth.uid || existing().expiresAt <= request.time || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().uid == request.auth.uid || existing().expiresAt <= request.time || isAdmin());
+      allow create: if isSignedIn()
+        && isValidSessionToken(sessionToken)
+        && isValidGuestSession(incoming(), sessionToken)
+        && isValidTtl24h(incoming().expiresAt)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidSessionToken(sessionToken)
+        && isValidGuestSession(incoming(), sessionToken)
+        && existing().uid == request.auth.uid
+        && existing().expiresAt > request.time
+        && incoming().sessionToken == existing().sessionToken
+        && incoming().uid == existing().uid
+        && incoming().expiresAt == existing().expiresAt
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'usernameHash', 'updatedAt']);
+      allow delete: if isSignedIn()
+        && isValidSessionToken(sessionToken)
+        && (existing().uid == request.auth.uid || existing().expiresAt <= request.time || isAdmin());
     }
 
     match /emailClaims/{emailHash} {

@@ -15,6 +15,8 @@
         "isRegistered": { "type": "boolean" },
         "isPublic": { "type": "boolean" },
         "isOnline": { "type": "boolean" },
+        "sessionToken": { "type": "string", "minLength": 35, "maxLength": 35, "pattern": "^gs_[a-f0-9]{32}$" },
+        "expiresAt": { "type": "string", "format": "date-time" },
         "lastSeenAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -338,14 +340,31 @@
     },
     "UsernameClaim": {
       "title": "UsernameClaim",
-      "description": "Immutable SHA-256 hash claim ensuring one username is never repeated or reused by another account.",
+      "description": "24-hour TTL SHA-256 display-name claim mapping an active Guest Name to its unique session token.",
       "type": "object",
       "properties": {
         "usernameHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]+$" },
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionToken": { "type": "string", "minLength": 35, "maxLength": 35, "pattern": "^gs_[a-f0-9]{32}$" },
+        "expiresAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["usernameHash", "uid", "createdAt"]
+      "required": ["usernameHash", "uid", "sessionToken", "expiresAt", "createdAt"]
+    },
+    "GuestSession": {
+      "title": "GuestSession",
+      "description": "Unique guest session token record mapping a guest display name to its active session with a strict 24-hour TTL; deleted immediately on logout or expiration.",
+      "type": "object",
+      "properties": {
+        "sessionToken": { "type": "string", "minLength": 35, "maxLength": 35, "pattern": "^gs_[a-f0-9]{32}$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guestName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "usernameHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]+$" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionToken", "uid", "guestName", "usernameHash", "expiresAt", "createdAt", "updatedAt"]
     },
     "EmailClaim": {
       "title": "EmailClaim",
@@ -434,7 +453,11 @@
     },
     "/usernames/{usernameHash}": {
       "schema": { "$ref": "#/entities/UsernameClaim" },
-      "description": "Immutable hashed username uniqueness registry preventing duplicate or reused usernames."
+      "description": "24-hour TTL hashed Guest Name to unique session token registry preventing duplicate active guest display names."
+    },
+    "/guestSessions/{sessionToken}": {
+      "schema": { "$ref": "#/entities/GuestSession" },
+      "description": "Unique guest session tokens mapped to guest display names with strict 24-hour TTL and immediate logout deletion."
     },
     "/emailClaims/{emailHash}": {
       "schema": { "$ref": "#/entities/EmailClaim" },

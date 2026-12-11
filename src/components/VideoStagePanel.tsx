@@ -19,6 +19,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -26,7 +27,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { auth, db } from '../lib/firebase';
 import { RoomMember, VideoSignal } from '../types/nook';
 import { useSpeakingDetector } from '../utils/speaking';
 import { Avatar } from './Avatar';
@@ -702,9 +703,12 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
     const q = query(
       collection(db, 'rooms', roomId, 'videoSignals'),
       where('roomId', '==', roomId),
-      where('toUid', '==', currentUid)
+      where('toUid', '==', currentUid),
+      limit(50)
     );
-    const unsub = onSnapshot(q, (snap) => {
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
       const docsSorted = [...snap.docs].sort(
         (a, b) =>
           ((a.data() as VideoSignal).createdAt?.toMillis?.() || Date.now()) -
@@ -769,7 +773,12 @@ export const VideoStagePanel: React.FC<VideoStagePanelProps> = ({
 
         void processSignal();
       });
-    });
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Video stage signals listener error:', err);
+      }
+    );
     return () => unsub();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId, currentUid, streamReady]);

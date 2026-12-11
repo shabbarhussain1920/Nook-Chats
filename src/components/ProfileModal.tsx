@@ -156,7 +156,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       return;
     }
     const cleanedNookId = profile.isRegistered ? sanitizeNookId(nookId) : '';
-    if (profile.isRegistered && !isValidNookId(cleanedNookId)) {
+    if (profile.isRegistered && cleanedNookId.length > 0 && !isValidNookId(cleanedNookId)) {
       setError('Nook ID must be 3–20 lowercase letters, numbers, or underscores.');
       return;
     }
@@ -673,7 +673,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   className="w-full h-10 px-4 rounded-xl border border-[var(--nook-border)] text-xs font-semibold flex items-center justify-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
-                  Sign Out
+                  {profile.isRegistered ? 'Sign Out' : 'Sign Out & Delete Guest Session'}
                 </button>
               </div>
             </>

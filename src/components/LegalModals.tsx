@@ -177,86 +177,93 @@ export const ComplianceAgreementModal: React.FC<ComplianceAgreementModalProps> =
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-      <div className="w-full max-w-lg rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--nook-border)]">
-          <div className="flex items-center gap-2.5">
-            <FileText className="w-5 h-5 text-[var(--nook-primary)]" />
-            <h2 className="font-display font-bold text-lg">Community & Privacy Agreement</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
+      <div className="w-full max-w-md max-h-[92dvh] flex flex-col rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden">
+        {/* Compact Header */}
+        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--nook-border)] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <FileText className="w-4 h-4 text-[var(--nook-primary)] shrink-0" />
+            <h2 className="font-display font-bold text-sm sm:text-base truncate">
+              Community &amp; Privacy Agreement
+            </h2>
           </div>
           {!mandatory && onClose ? (
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer shrink-0"
               aria-label="Close agreement"
             >
               <X className="w-4 h-4" />
             </button>
           ) : (
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--nook-text-muted)]">
-              <Lock className="w-3.5 h-3.5" />
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--nook-text-muted)] shrink-0">
+              <Lock className="w-3 h-3" />
               Required
             </span>
           )}
         </div>
 
-        <div className="p-6 space-y-3.5 text-sm text-[var(--nook-text-muted)] max-h-[62dvh] overflow-y-auto nook-scroll">
-          <div className="p-3.5 rounded-2xl bg-[var(--nook-surface-muted)]">
-            <p className="font-semibold text-[var(--nook-text)]">1. Minimum Age (13+)</p>
-            <p className="text-xs mt-1">
-              You confirm you are at least 13 years old (or meet the higher digital consent age in your jurisdiction).
+        {/* Compact All-in-One Rules Summary */}
+        <div className="px-4 py-3 space-y-1.5 overflow-y-auto nook-scroll">
+          <div className="px-3 py-2 rounded-xl bg-[var(--nook-surface-muted)]">
+            <p className="text-xs font-semibold text-[var(--nook-text)]">1. Minimum Age (13+)</p>
+            <p className="text-[11px] text-[var(--nook-text-muted)] leading-snug mt-0.5">
+              You confirm you are at least 13 years old (or local digital consent age).
             </p>
           </div>
-          <div className="p-3.5 rounded-2xl bg-[var(--nook-surface-muted)]">
-            <p className="font-semibold text-[var(--nook-text)]">2. Zero-Tolerance Community Rules</p>
-            <p className="text-xs mt-1">
-              Harassment, hate speech, threats, CSAM/exploitation, scams, and spam are strictly prohibited and result in immediate removal or muting.
+          <div className="px-3 py-2 rounded-xl bg-[var(--nook-surface-muted)]">
+            <p className="text-xs font-semibold text-[var(--nook-text)]">2. Zero-Tolerance Rules</p>
+            <p className="text-[11px] text-[var(--nook-text-muted)] leading-snug mt-0.5">
+              Harassment, hate speech, threats, CSAM, scams, and spam result in immediate removal or muting.
             </p>
           </div>
-          <div className="p-3.5 rounded-2xl bg-[var(--nook-surface-muted)]">
-            <p className="font-semibold text-[var(--nook-text)]">3. Privacy & 24-Hour Auto-Delete</p>
-            <p className="text-xs mt-1">
-              Your Google email is never shown in chat. Messages & custom rooms expire after 24 hours. Camera and microphone permissions are only requested just-in-time when you activate media features.
+          <div className="px-3 py-2 rounded-xl bg-[var(--nook-surface-muted)]">
+            <p className="text-xs font-semibold text-[var(--nook-text)]">3. Privacy &amp; 24-Hour Auto-Delete</p>
+            <p className="text-[11px] text-[var(--nook-text-muted)] leading-snug mt-0.5">
+              Email is never shown in chat. Messages &amp; custom rooms auto-delete after 24h; mic/cam ask just-in-time.
             </p>
           </div>
-          <div className="p-3.5 rounded-2xl bg-[var(--nook-surface-muted)]">
-            <p className="font-semibold text-[var(--nook-text)]">4. Reporting, Blocking & Deletion Rights</p>
-            <p className="text-xs mt-1">
-              You can report messages, block any user instantly across all rooms, or permanently delete your account and personal data at any time from Profile.
+          <div className="px-3 py-2 rounded-xl bg-[var(--nook-surface-muted)]">
+            <p className="text-xs font-semibold text-[var(--nook-text)]">4. Reporting, Blocking &amp; Deletion</p>
+            <p className="text-[11px] text-[var(--nook-text-muted)] leading-snug mt-0.5">
+              Report messages, block anyone instantly, or delete your account &amp; data anytime from Profile.
             </p>
           </div>
+        </div>
 
-          <label className="flex items-start gap-3 pt-2 cursor-pointer select-none">
+        {/* Always-Visible Checkbox + Action Bar (Never Needs Scrolling) */}
+        <div className="px-4 py-3 border-t border-[var(--nook-border)] bg-[var(--nook-surface)] space-y-2.5 shrink-0">
+          <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[var(--nook-primary-soft)]/50 border border-[var(--nook-primary)]/25 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={checked}
               onChange={(e) => setChecked(e.target.checked)}
-              className="mt-0.5 w-4 h-4 accent-[var(--nook-primary)] rounded cursor-pointer"
+              className="mt-0.5 w-4 h-4 accent-[var(--nook-primary)] rounded shrink-0 cursor-pointer"
             />
-            <span className="text-xs text-[var(--nook-text)] leading-relaxed">
-              I confirm I am 13+ (or local consent age) and agree to Nook’s Community Rules, Terms & Privacy Policy (v{POLICY_VERSION}).
+            <span className="text-[11px] sm:text-xs font-medium text-[var(--nook-text)] leading-snug">
+              I&apos;m 13+ (or local consent age) and agree to Nook&apos;s Rules, Terms &amp; Privacy Policy (v{POLICY_VERSION}).
             </span>
           </label>
-        </div>
 
-        <div className="px-6 py-4 border-t border-[var(--nook-border)] flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onOpenLegal}
-            className="text-xs font-semibold text-[var(--nook-primary)] hover:underline cursor-pointer"
-          >
-            Read full Terms & Privacy
-          </button>
-          <button
-            type="button"
-            disabled={!checked}
-            onClick={onAccept}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-sm font-semibold disabled:opacity-45 hover:opacity-95 transition-opacity cursor-pointer"
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            Accept & Continue
-          </button>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onOpenLegal}
+              className="text-xs font-semibold text-[var(--nook-primary)] hover:underline cursor-pointer whitespace-nowrap"
+            >
+              Read full Terms
+            </button>
+            <button
+              type="button"
+              disabled={!checked}
+              onClick={onAccept}
+              className="inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs sm:text-sm font-semibold disabled:opacity-45 hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              Accept &amp; Continue
+            </button>
+          </div>
         </div>
       </div>
     </div>

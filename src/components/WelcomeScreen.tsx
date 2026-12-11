@@ -89,35 +89,40 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   };
 
   return (
-    <div className="min-h-dvh w-full flex flex-col justify-between px-3 sm:px-6 py-2.5 sm:py-4 overflow-y-auto nook-scroll">
-      {/* Top centered Brand Pill + Light/Dark toggle */}
-      <header className="w-full max-w-xl mx-auto flex items-center justify-between gap-1.5 sm:gap-2 shrink-0">
-        <div className="hidden sm:block sm:w-20 shrink-0" aria-hidden="true" />
-        <div className="inline-flex items-center gap-1 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-full bg-[var(--nook-surface)] border border-[var(--nook-border)] text-[11px] sm:text-xs font-medium shadow-2xs justify-center whitespace-nowrap">
-          <span
-            className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0"
-            style={{ backgroundColor: BADGE_THEMES[themeIndex]?.swatch || '#C85A32' }}
-          />
-          <span className="font-display font-bold text-[var(--nook-text)] shrink-0">Nook</span>
-          <span className="text-[var(--nook-text-muted)]">· Lightweight community rooms</span>
-        </div>
-        <button
-          type="button"
-          onClick={onToggleDark}
-          className="h-8 sm:h-9 px-2 sm:px-3 rounded-full flex items-center justify-center gap-1 sm:gap-1.5 bg-[var(--nook-surface)] border border-[var(--nook-border)] text-[11px] sm:text-xs font-semibold text-[var(--nook-text)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer shrink-0"
-          aria-label={isDark ? 'Switch to normal (light) mode' : 'Switch to dark mode'}
-          title={isDark ? 'Switch to normal mode' : 'Switch to dark mode'}
-        >
-          {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5" />}
-          <span>{isDark ? 'Normal' : 'Dark'}</span>
-        </button>
-      </header>
+    <div className="min-h-dvh w-full flex flex-col justify-center px-3 sm:px-6 py-2.5 sm:py-4 overflow-y-auto nook-scroll">
+      {/* Main Single-Viewport Center Stack (Zero Scroll) */}
+      <main className="w-full max-w-3xl mx-auto flex flex-col gap-2 sm:gap-3 my-auto">
+        {/* Prominent Centered Brand Header + Top-Right Mode Toggle */}
+        <header className="relative w-full flex flex-col items-center text-center pt-0.5">
+          <button
+            type="button"
+            onClick={onToggleDark}
+            className="absolute right-0 top-0 h-8 px-2.5 rounded-full flex items-center justify-center gap-1 bg-[var(--nook-surface)] border border-[var(--nook-border)] text-[11px] sm:text-xs font-semibold text-[var(--nook-text)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer shrink-0"
+            aria-label={isDark ? 'Switch to normal (light) mode' : 'Switch to dark mode'}
+            title={isDark ? 'Switch to normal mode' : 'Switch to dark mode'}
+          >
+            {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5" />}
+            <span>{isDark ? 'Normal' : 'Dark'}</span>
+          </button>
 
-      {/* Main Single-Viewport Center Stack */}
-      <main className="w-full max-w-xl mx-auto flex flex-col gap-2 sm:gap-3 my-auto py-1.5">
-        {/* Hero Illustration Card */}
-        <div className="w-full rounded-3xl overflow-hidden border border-[var(--nook-border)] bg-[var(--nook-surface)] shadow-xs">
-          <div className="relative w-full h-[104px] sm:h-[144px] md:h-[168px] bg-[#FAF5EE]">
+          <div className="inline-flex items-center justify-center gap-2 sm:gap-2.5">
+            <span
+              className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full shrink-0 shadow-xs"
+              style={{ backgroundColor: BADGE_THEMES[themeIndex]?.swatch || '#C85A32' }}
+              aria-hidden="true"
+            />
+            <h1 className="font-display font-black text-4xl sm:text-5xl tracking-tight leading-none text-[var(--nook-text)]">
+              Nook
+            </h1>
+          </div>
+          <p className="mt-1 text-sm sm:text-base font-semibold text-[var(--nook-text-muted)] tracking-tight">
+            Lightweight community rooms
+          </p>
+        </header>
+
+        {/* Compact Hero Illustration Card */}
+        <div className="w-full rounded-2xl sm:rounded-3xl overflow-hidden border border-[var(--nook-border)] bg-[var(--nook-surface)] shadow-xs">
+          <div className="relative w-full h-[52px] sm:h-[96px] bg-[#FAF5EE]">
             {!heroImgFailed ? (
               <img
                 src="/src/assets/images/nook_hero_bubbles_1796411323091.jpg"
@@ -128,231 +133,244 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center bg-[var(--nook-primary-soft)]">
-                <span className="font-display font-bold text-lg text-[var(--nook-primary)]">Nook Community Spaces</span>
+                <span className="font-display font-bold text-base text-[var(--nook-primary)]">Nook Community Spaces</span>
               </div>
             )}
           </div>
         </div>
 
-        {/* Centered Headline & Subtitle */}
-        <div className="text-center space-y-0.5 px-2">
-          <h1 className="font-display font-extrabold text-2xl sm:text-3xl tracking-tight text-balance">
-            Drop into a room
-          </h1>
-          <p className="text-xs sm:text-sm text-[var(--nook-text-muted)] max-w-md mx-auto">
-            Choose a memorable Guest Name or sign in with Google to join live rooms.
-          </p>
-        </div>
+        {authError ? (
+          <div className="rounded-xl px-3 py-2 bg-red-500/10 border border-red-500/25 text-xs text-red-700 dark:text-red-300 leading-snug">
+            {authError}
+          </div>
+        ) : null}
 
-        {/* Compact Guest Identity & Join Card */}
-        <section className="w-full rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] p-3.5 sm:p-4 shadow-xs space-y-3">
-          {/* Row 1: Live circular avatar preview (clickable for Camera / Upload) + Guest Name preview */}
-          <div className="relative flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="relative shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setPhotoMenuOpen((prev) => !prev)}
-                  className="relative group rounded-full cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
-                  title="Tap to take or upload a profile photo"
-                  aria-label="Take or upload profile photo"
-                  aria-expanded={photoMenuOpen}
-                >
-                  <Avatar
-                    name={trimmedName || 'Guest'}
-                    themeIndex={themeIndex}
-                    photoDataUrl={photoDataUrl}
-                    size="lg"
-                  />
-                  <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-2 border-[var(--nook-surface)] flex items-center justify-center shadow-xs group-hover:scale-110 transition-transform">
-                    <Camera className="w-3 h-3" />
-                  </span>
-                </button>
+        {/* Two Separate Compact Boxes with Clear OR Divider */}
+        <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-2 sm:gap-3 items-stretch">
+          {/* Box 1: Join as a Guest */}
+          <section className="w-full rounded-2xl sm:rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] p-3 sm:p-4 shadow-xs flex flex-col justify-between gap-2.5">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display font-bold text-sm sm:text-base text-[var(--nook-text)]">
+                  Join as a Guest
+                </h2>
+                <span className="text-[11px] text-[var(--nook-text-muted)]">
+                  {BADGE_THEMES[themeIndex]?.name} badge
+                </span>
+              </div>
 
-                {photoMenuOpen ? (
-                  <>
-                    <div
-                      className="fixed inset-0 z-30"
-                      onClick={() => setPhotoMenuOpen(false)}
-                    />
-                    <div className="absolute left-0 top-full mt-1.5 z-40 w-48 rounded-2xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl p-1.5 space-y-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPhotoMenuOpen(false);
-                          setCameraOpen(true);
-                        }}
-                        className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
-                      >
-                        <Camera className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
-                        Take Photo (Camera)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPhotoMenuOpen(false);
-                          fileInputRef.current?.click();
-                        }}
-                        className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
-                      >
-                        <ImagePlus className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
-                        Upload Photo
-                      </button>
-                      {photoDataUrl ? (
-                        <>
+              {/* Avatar + Guest Name input combined on one clean row */}
+              <div className="space-y-1">
+                <div className="relative flex items-center gap-2.5">
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPhotoMenuOpen((prev) => !prev)}
+                      className="relative group rounded-full cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)]"
+                      title="Tap to take or upload a profile photo"
+                      aria-label="Take or upload profile photo"
+                      aria-expanded={photoMenuOpen}
+                    >
+                      <Avatar
+                        name={trimmedName || 'Guest'}
+                        themeIndex={themeIndex}
+                        photoDataUrl={photoDataUrl}
+                        size="md"
+                      />
+                      <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-2 border-[var(--nook-surface)] flex items-center justify-center shadow-xs group-hover:scale-110 transition-transform">
+                        <Camera className="w-2.5 h-2.5" />
+                      </span>
+                    </button>
+
+                    {photoMenuOpen ? (
+                      <>
+                        <div
+                          className="fixed inset-0 z-30"
+                          onClick={() => setPhotoMenuOpen(false)}
+                        />
+                        <div className="absolute left-0 top-full mt-1.5 z-40 w-48 rounded-2xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl p-1.5 space-y-1">
                           <button
                             type="button"
                             onClick={() => {
                               setPhotoMenuOpen(false);
-                              setPhotoViewerOpen(true);
+                              setCameraOpen(true);
                             }}
                             className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
                           >
-                            <Eye className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
-                            View Photo
+                            <Camera className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
+                            Take Photo (Camera)
                           </button>
                           <button
                             type="button"
                             onClick={() => {
                               setPhotoMenuOpen(false);
-                              setPhotoDataUrl('');
+                              fileInputRef.current?.click();
                             }}
-                            className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-red-500/10 text-red-600 dark:text-red-400 cursor-pointer"
+                            className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Remove Photo
+                            <ImagePlus className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
+                            Upload Photo
                           </button>
-                        </>
-                      ) : null}
-                    </div>
-                  </>
+                          {photoDataUrl ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPhotoMenuOpen(false);
+                                  setPhotoViewerOpen(true);
+                                }}
+                                className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-[var(--nook-primary)]" />
+                                View Photo
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPhotoMenuOpen(false);
+                                  setPhotoDataUrl('');
+                                }}
+                                className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-red-500/10 text-red-600 dark:text-red-400 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Remove Photo
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <label htmlFor="guest-name-input" className="sr-only">
+                      Guest Name
+                    </label>
+                    <input
+                      ref={nameInputRef}
+                      id="guest-name-input"
+                      type="text"
+                      maxLength={24}
+                      value={guestName}
+                      onChange={(e) => {
+                        setGuestName(e.target.value);
+                        if (nameError) setNameError(null);
+                      }}
+                      placeholder="Enter Guest Name (2–24 chars)"
+                      className={`w-full h-10 px-3 rounded-xl bg-[var(--nook-surface-muted)] border text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] ${
+                        nameError ? 'border-red-500/70' : 'border-[var(--nook-border)]'
+                      }`}
+                    />
+                  </div>
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => void handleFileSelect(e)}
+                  />
+                </div>
+                {nameError ? (
+                  <p className="text-[11px] text-red-600 dark:text-red-400 px-0.5">{nameError}</p>
                 ) : null}
               </div>
 
-              <div className="min-w-0 flex-1">
-                <p className="font-display font-bold text-sm sm:text-base truncate">
-                  {trimmedName || 'Choose your Guest Name'}
-                </p>
-                <p className="text-[11px] text-[var(--nook-text-muted)] truncate">
-                  {BADGE_THEMES[themeIndex]?.name} badge · Tap photo to {photoDataUrl ? 'change' : 'add'}
-                </p>
+              {/* Compact Badge Color Swatches */}
+              <div className="flex items-center gap-1.5">
+                {BADGE_THEMES.map((theme) => {
+                  const active = themeIndex === theme.index;
+                  return (
+                    <button
+                      key={theme.index}
+                      type="button"
+                      onClick={() => setThemeIndex(theme.index)}
+                      className={`flex-1 h-7 rounded-lg flex items-center justify-center border transition-transform cursor-pointer ${
+                        active
+                          ? 'border-[var(--nook-text)] bg-[var(--nook-surface-muted)]'
+                          : 'border-transparent hover:bg-[var(--nook-surface-muted)]'
+                      }`}
+                      title={`${theme.name} theme`}
+                      aria-label={`Select ${theme.name} theme`}
+                      aria-pressed={active}
+                    >
+                      <span
+                        className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full border-2 ${
+                          active ? 'border-white dark:border-neutral-900 ring-2 ring-[var(--nook-text)]' : 'border-white/70'
+                        }`}
+                        style={{ backgroundColor: theme.swatch }}
+                      />
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => void handleFileSelect(e)}
-            />
+            <div className="space-y-1.5">
+              {/* Written 24-hour Guest auto-reset & immediate logout deletion notice */}
+              <p className="text-[11px] leading-snug text-[var(--nook-text-muted)]">
+                Joining as a Guest resets your Guest Name and auto-deletes all session data immediately on logout or after 24 hours.
+              </p>
+
+              {/* 13+ Consent Checkbox inside Guest Box (above button, not below cards) */}
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-[11px] text-[var(--nook-text-muted)] cursor-pointer select-none min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={consentChecked}
+                    onChange={(e) => setConsentChecked(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded accent-[var(--nook-primary)] shrink-0 cursor-pointer"
+                  />
+                  <span className="leading-tight">
+                    I&apos;m 13+ &amp; agree to Terms, Rules &amp; Privacy.
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  onClick={onOpenLegal}
+                  className="text-[11px] font-semibold text-[var(--nook-primary)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Terms
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={authLoading !== null}
+                onClick={() => handleActionClick('guest')}
+                className="w-full h-10 px-4 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-sm font-semibold hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer whitespace-nowrap"
+              >
+                {authLoading === 'guest' ? 'Joining…' : 'Join as a Guest'}
+              </button>
+            </div>
+          </section>
+
+          {/* Clear OR Divider (Horizontal on Mobile, Vertical on Desktop) */}
+          <div className="flex md:flex-col items-center justify-center gap-2.5 px-2 md:px-0.5" aria-hidden="true">
+            <span className="flex-1 h-px md:h-auto md:w-px bg-[var(--nook-border)]" />
+            <span className="px-2 py-0.5 rounded-md bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-[11px] font-display font-extrabold tracking-widest text-[var(--nook-text-muted)] uppercase shrink-0">
+              OR
+            </span>
+            <span className="flex-1 h-px md:h-auto md:w-px bg-[var(--nook-border)]" />
           </div>
 
-          {/* Row 2: Custom Guest Name input (no preset random name) */}
-          <div className="space-y-1">
-            <div className="relative">
-              <label htmlFor="guest-name-input" className="sr-only">
-                Guest Name
-              </label>
-              <input
-                ref={nameInputRef}
-                id="guest-name-input"
-                type="text"
-                maxLength={24}
-                value={guestName}
-                onChange={(e) => {
-                  setGuestName(e.target.value);
-                  if (nameError) setNameError(null);
-                }}
-                placeholder="Enter a Guest Name you’ll remember (2–24 chars)"
-                className={`w-full h-10 px-3 sm:px-3.5 rounded-xl bg-[var(--nook-surface-muted)] border text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] ${
-                  nameError ? 'border-red-500/70' : 'border-[var(--nook-border)]'
-                }`}
-              />
+          {/* Box 2: Register with Google */}
+          <section className="w-full rounded-2xl sm:rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] p-3 sm:p-4 shadow-xs flex flex-col justify-between gap-2.5">
+            <div className="space-y-1.5">
+              <h2 className="font-display font-bold text-sm sm:text-base text-[var(--nook-text)]">
+                Register with Google
+              </h2>
+              <p className="text-[11px] sm:text-xs text-[var(--nook-text-muted)] leading-snug">
+                Sign in instantly with Google. Customize your name, photo, unique Nook ID &amp; status anytime in Profile.{' '}
+                <span className="text-[var(--nook-text)] font-medium">Email is never shown in chat.</span>
+              </p>
             </div>
-            {nameError ? (
-              <p className="text-xs text-red-600 dark:text-red-400 px-0.5">{nameError}</p>
-            ) : null}
-          </div>
 
-          {/* Row 3: Badge color + Updates app theme + 6 circular swatches */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[var(--nook-text)]">Badge color</span>
-              <span className="text-[var(--nook-text-muted)]">Updates app theme</span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              {BADGE_THEMES.map((theme) => {
-                const active = themeIndex === theme.index;
-                return (
-                  <button
-                    key={theme.index}
-                    type="button"
-                    onClick={() => setThemeIndex(theme.index)}
-                    className={`flex-1 h-9 rounded-xl flex items-center justify-center border transition-transform cursor-pointer ${
-                      active
-                        ? 'border-[var(--nook-text)] scale-[1.03] bg-[var(--nook-surface-muted)]'
-                        : 'border-transparent hover:bg-[var(--nook-surface-muted)]'
-                    }`}
-                    title={theme.name}
-                    aria-label={`Select ${theme.name} theme`}
-                    aria-pressed={active}
-                  >
-                    <span
-                      className={`w-6 h-6 rounded-full border-2 transition-transform ${
-                        active ? 'border-white dark:border-neutral-900 ring-2 ring-[var(--nook-text)]' : 'border-white/70'
-                      }`}
-                      style={{ backgroundColor: theme.swatch }}
-                    />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Row 4: Compact compliance consent row */}
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <label className="flex items-center gap-2 text-xs text-[var(--nook-text-muted)] cursor-pointer select-none min-w-0">
-              <input
-                type="checkbox"
-                checked={consentChecked}
-                onChange={(e) => setConsentChecked(e.target.checked)}
-                className="w-4 h-4 rounded accent-[var(--nook-primary)] shrink-0 cursor-pointer"
-              />
-              <span className="leading-snug">
-                I'm 13+ (or local consent age) &amp; agree to Terms, Rules &amp; Privacy.
-              </span>
-            </label>
-            <button
-              type="button"
-              onClick={onOpenLegal}
-              className="text-xs font-semibold text-[var(--nook-primary)] hover:underline whitespace-nowrap shrink-0 cursor-pointer px-1.5 py-1"
-            >
-              Terms
-            </button>
-          </div>
-
-          {authError ? (
-            <div className="rounded-xl px-3 py-2 bg-red-500/10 border border-red-500/20 text-xs text-red-700 dark:text-red-300 leading-relaxed">
-              {authError}
-            </div>
-          ) : null}
-
-          {/* Row 5: Side-by-side action buttons */}
-          <div className="grid grid-cols-2 gap-2.5 pt-0.5">
-            <button
-              type="button"
-              disabled={authLoading !== null}
-              onClick={() => handleActionClick('guest')}
-              className="h-11 px-4 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-sm font-semibold hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer whitespace-nowrap"
-            >
-              {authLoading === 'guest' ? 'Joining…' : 'Join as Guest'}
-            </button>
             <button
               type="button"
               disabled={authLoading !== null}
               onClick={() => handleActionClick('google')}
-              className="h-11 px-4 rounded-xl bg-transparent border border-[var(--nook-border)] text-[var(--nook-text)] text-sm font-semibold hover:bg-[var(--nook-surface-muted)] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
+              className="w-full h-10 px-4 rounded-xl bg-white text-[#1f1f1f] border border-neutral-300 dark:border-white/25 hover:bg-neutral-100 active:scale-[0.99] disabled:opacity-60 transition-all shadow-xs cursor-pointer whitespace-nowrap flex items-center justify-center gap-2.5 text-sm font-semibold"
             >
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -374,14 +392,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               </svg>
               <span>{authLoading === 'google' ? 'Signing in…' : 'Join with Google'}</span>
             </button>
-          </div>
-        </section>
+          </section>
+        </div>
       </main>
-
-      {/* Footer privacy note */}
-      <footer className="w-full max-w-xl mx-auto text-center text-[11px] sm:text-xs text-[var(--nook-text-muted)] py-1 shrink-0">
-        Join as a guest or with Google · Email is never shown in chat.
-      </footer>
 
       <CameraCaptureModal
         isOpen={cameraOpen}

@@ -17,7 +17,19 @@ export interface PublicProfile {
   isRegistered: boolean;
   isPublic: boolean;
   isOnline: boolean;
+  sessionToken?: string;
+  expiresAt?: Timestamp;
   lastSeenAt?: Timestamp;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface GuestSession {
+  sessionToken: string;
+  uid: string;
+  guestName: string;
+  usernameHash: string;
+  expiresAt: Timestamp;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

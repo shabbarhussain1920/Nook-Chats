@@ -21,6 +21,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -28,7 +29,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { auth, db } from '../lib/firebase';
 import { FriendCall, FriendCallParticipant, FriendCallSignal, PublicProfile } from '../types/nook';
 import { useSpeakingDetector } from '../utils/speaking';
 import { Avatar } from './Avatar';
@@ -511,17 +512,27 @@ export const FriendCallPanel: React.FC<FriendCallPanelProps> = ({
 
   // Subscribe to FriendCall document
   useEffect(() => {
-    const unsub = onSnapshot(doc(db, 'friendCalls', call.id), (snap) => {
-      if (!snap.exists()) {
-        onLeaveRef.current();
-        return;
+    const unsub = onSnapshot(
+      doc(db, 'friendCalls', call.id),
+      (snap) => {
+        if (!snap.exists()) {
+          onLeaveRef.current();
+          return;
+        }
+        const data = snap.data() as FriendCall;
+        setLiveCall(data);
+        if (data.status === 'ended') {
+          onLeaveRef.current();
+        }
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Friend call doc listener error:', err);
+        if ((err as { code?: string })?.code === 'permission-denied') {
+          onLeaveRef.current();
+        }
       }
-      const data = snap.data() as FriendCall;
-      setLiveCall(data);
-      if (data.status === 'ended') {
-        onLeaveRef.current();
-      }
-    });
+    );
     return () => unsub();
   }, [call.id]);
 
@@ -529,11 +540,19 @@ export const FriendCallPanel: React.FC<FriendCallPanelProps> = ({
   useEffect(() => {
     const q = query(
       collection(db, 'friendCalls', call.id, 'participants'),
-      where('callId', '==', call.id)
+      where('callId', '==', call.id),
+      limit(20)
     );
-    const unsub = onSnapshot(q, (snap) => {
-      setParticipants(snap.docs.map((d) => d.data() as FriendCallParticipant));
-    });
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setParticipants(snap.docs.map((d) => d.data() as FriendCallParticipant));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Friend call participants listener error:', err);
+      }
+    );
     return () => unsub();
   }, [call.id]);
 
@@ -891,9 +910,12 @@ export const FriendCallPanel: React.FC<FriendCallPanelProps> = ({
     const q = query(
       collection(db, 'friendCalls', call.id, 'signals'),
       where('callId', '==', call.id),
-      where('toUid', '==', currentUid)
+      where('toUid', '==', currentUid),
+      limit(50)
     );
-    const unsub = onSnapshot(q, (snap) => {
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
       const docsSorted = [...snap.docs].sort(
         (a, b) =>
           ((a.data() as FriendCallSignal).createdAt?.toMillis?.() || Date.now()) -
@@ -953,7 +975,12 @@ export const FriendCallPanel: React.FC<FriendCallPanelProps> = ({
 
         void processSignal();
       });
-    });
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Friend call signals listener error:', err);
+      }
+    );
 
     return () => unsub();
     // eslint-disable-next-line react-hooks/exhaustive-deps

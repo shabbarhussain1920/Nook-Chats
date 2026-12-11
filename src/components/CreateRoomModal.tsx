@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bell, Clock, MessageSquare, Video, X } from 'lucide-react';
 import { BADGE_THEMES } from '../constants/themes';
 import { RoomIconType } from '../types/nook';
@@ -32,6 +32,13 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
   const [notifyJoinLeave, setNotifyJoinLeave] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setThemeIndex(defaultThemeIndex);
+      setError(null);
+    }
+  }, [isOpen, defaultThemeIndex]);
 
   if (!isOpen) return null;
 
@@ -73,11 +80,17 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
-      <div className="w-full max-w-md rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--nook-border)]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/55 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md max-h-[90dvh] rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] shadow-xl overflow-hidden flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-[var(--nook-border)] shrink-0">
           <div>
-            <h2 className="font-display font-bold text-lg">Create 24-hour Room</h2>
+            <h2 className="font-display font-bold text-base sm:text-lg">Create 24-hour Room</h2>
             <p className="text-xs text-[var(--nook-text-muted)] flex items-center gap-1 mt-0.5">
               <Clock className="w-3 h-3" />
               Auto-deletes after 24 hours · You become Host
@@ -86,14 +99,15 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer"
+            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--nook-surface-muted)] cursor-pointer shrink-0"
             aria-label="Close modal"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col flex-1 min-h-0">
+          <div className="flex-1 overflow-y-auto nook-scroll p-5 sm:p-6 space-y-4">
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <label htmlFor="room-name" className="font-semibold">
@@ -241,8 +255,9 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
               {error}
             </div>
           ) : null}
+          </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div className="flex items-center justify-end gap-2 px-5 sm:px-6 py-3.5 border-t border-[var(--nook-border)] bg-[var(--nook-surface)] shrink-0">
             <button
               type="button"
               onClick={onClose}

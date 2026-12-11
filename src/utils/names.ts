@@ -118,6 +118,25 @@ export async function hashEmailKey(email: string): Promise<string> {
   return sha256Hex(`nook:email:${normalized}`);
 }
 
+export function generateGuestSessionToken(): string {
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `gs_${hex}`;
+  }
+  const fallbackHex = Array.from({ length: 32 }, () =>
+    Math.floor(Math.random() * 16).toString(16)
+  ).join('');
+  return `gs_${fallbackHex}`;
+}
+
+export function isValidGuestSessionToken(token: string | undefined | null): token is string {
+  return typeof token === 'string' && /^gs_[a-f0-9]{32}$/.test(token);
+}
+
 export function formatRemainingTime(targetMs: number, nowMs: number = Date.now()): string {
   const diff = Math.max(0, targetMs - nowMs);
   const totalSec = Math.floor(diff / 1000);

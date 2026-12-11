@@ -18,6 +18,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -56,7 +57,15 @@ import {
   POLICY_VERSION,
   applyAppTheme,
 } from './constants/themes';
-import { OperationType, auth, db, googleProvider, handleFirestoreError } from './lib/firebase';
+import {
+  FIRESTORE_UPGRADE_URL,
+  OperationType,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  isQuotaExceededError,
+} from './lib/firebase';
 import { startIncomingRingtone, unlockRingtoneAudio } from './utils/ringtone';
 import {
   BlockedUser,
@@ -67,6 +76,7 @@ import {
   DirectChat,
   FriendCall,
   FriendRequest,
+  GuestSession,
   MessageType,
   PrivateAccount,
   PublicProfile,
@@ -81,8 +91,10 @@ import {
   StickerShape,
 } from './types/nook';
 import {
+  generateGuestSessionToken,
   hashEmailKey,
   hashUsernameKey,
+  isValidGuestSessionToken,
   isValidNookId,
   sanitizeGuestName,
   sanitizeNookId,
@@ -108,8 +120,10 @@ type JoinConfirmState =
       isNewProfile: boolean;
       existingProfile: PublicProfile | null;
       initialName: string;
+      initialEmail: string;
       initialNookId: string;
       initialPhotoDataUrl: string;
+      googlePhotoUrl: string;
       initialStatusText: string;
       themeIndex: number;
       startInEditMode: boolean;
@@ -127,8 +141,34 @@ function pairId(a: string, b: string): string {
   return a < b ? `${a}_${b}` : `${b}_${a}`;
 }
 
+const GUEST_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
 function makeExpires24h(): Timestamp {
-  return Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000);
+  return Timestamp.fromMillis(Date.now() + GUEST_SESSION_TTL_MS);
+}
+
+function guestExpiryStorageKey(uid: string): string {
+  return `nook_guest_expires_${uid}`;
+}
+
+function guestSessionStorageKey(uid: string): string {
+  return `nook_guest_session_${uid}`;
+}
+
+function getGuestExpiryMs(
+  prof: { isRegistered?: boolean; expiresAt?: Timestamp; createdAt?: Timestamp } | null | undefined,
+  uid?: string
+): number | null {
+  if (!prof || prof.isRegistered) return null;
+  const explicit = prof.expiresAt?.toMillis?.();
+  if (typeof explicit === 'number' && explicit > 0) return explicit;
+  const created = prof.createdAt?.toMillis?.();
+  if (typeof created === 'number' && created > 0) return created + GUEST_SESSION_TTL_MS;
+  if (uid) {
+    const stored = Number(localStorage.getItem(guestExpiryStorageKey(uid)));
+    if (Number.isFinite(stored) && stored > 0) return stored;
+  }
+  return null;
 }
 
 function getMessageSortTime(msg: ChatMessage): number {
@@ -157,6 +197,8 @@ export default function App() {
   const [needsMandatoryCompliance, setNeedsMandatoryCompliance] = useState(false);
   const [authLoading, setAuthLoading] = useState<'guest' | 'google' | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [quotaExceeded, setQuotaExceeded] = useState(false);
+  const seenWrittenIdsRef = useRef<Set<string>>(new Set());
 
   // Pending consent & join confirmation flow from Welcome Screen
   const [pendingJoinAction, setPendingJoinAction] = useState<'guest' | 'google' | null>(null);
@@ -166,6 +208,7 @@ export default function App() {
   const justConsentedOnWelcomeRef = useRef(false);
   const awaitingGoogleConfirmRef = useRef(false);
   const awaitingGuestConfirmRef = useRef(false);
+  const purgingGuestUidRef = useRef<string | null>(null);
 
   // App Navigation, Persistent Joined Group & Modals
   const [activeView, setActiveView] = useState<ActiveView>({ kind: 'hub' });
@@ -279,6 +322,7 @@ export default function App() {
   const activeRoomMutesRef = useRef<RoomMute[]>(activeRoomMutes);
   activeRoomMutesRef.current = activeRoomMutes;
   const lastRoomNoticeRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
+  const recentlyCreatedRoomRef = useRef<{ room: Room; createdAtMs: number } | null>(null);
   const inboxOpenRef = useRef(inboxOpen);
   inboxOpenRef.current = inboxOpen;
   const roomsDrawerOpenRef = useRef(roomsDrawerOpen);
@@ -310,57 +354,76 @@ export default function App() {
     localStorage.setItem('nook_join_leave_alerts', String(showJoinLeaveAlerts));
   }, [showJoinLeaveAlerts]);
 
-  // Unique Username, Nook ID & Email Registry Helpers (Database-enforced non-repeatable identity)
-  const claimUniqueUsername = useCallback(async (uid: string, name: string): Promise<void> => {
-    const cleaned = sanitizeGuestName(name);
-    if (cleaned.length < 2 || cleaned.length > 24) {
-      throw new Error('Name must be between 2 and 24 characters.');
-    }
-    const lowerTarget = cleaned.toLowerCase();
-    const hash = await hashUsernameKey(cleaned);
-    const claimRef = doc(db, 'usernames', hash);
-    const snap = await getDoc(claimRef);
-    if (snap.exists()) {
-      const ownerUid = (snap.data() as { uid?: string }).uid;
-      if (ownerUid && ownerUid !== uid) {
+  // Unique Guest Name mapped to unique session token (Guests only, strict 24h TTL), Nook ID & Email Registry Helpers
+  const claimUniqueGuestName = useCallback(
+    async (
+      uid: string,
+      desiredName: string,
+      options: {
+        sessionToken: string;
+        expiresAt: Timestamp;
+        previousName?: string;
+      }
+    ): Promise<{ usernameHash: string; sessionToken: string }> => {
+      const normalized = sanitizeGuestName(desiredName);
+      if (normalized.length < 2 || normalized.length > 24) {
+        throw new Error('Guest Name must be between 2 and 24 characters.');
+      }
+      if (!isValidGuestSessionToken(options.sessionToken)) {
+        throw new Error('Invalid guest session token.');
+      }
+      const hash = await hashUsernameKey(normalized);
+      const claimRef = doc(db, 'usernames', hash);
+      const snap = await getDoc(claimRef);
+      if (snap.exists()) {
+        const data = snap.data() as {
+          uid?: string;
+          sessionToken?: string;
+          expiresAt?: Timestamp;
+          createdAt?: Timestamp;
+        };
+        const expMs =
+          data.expiresAt?.toMillis?.() ??
+          (data.createdAt?.toMillis?.() ? data.createdAt.toMillis() + GUEST_SESSION_TTL_MS : 0);
+        const isExpired = expMs > 0 && expMs <= Date.now();
+        if (!isExpired) {
+          if (data.uid && data.uid !== uid) {
+            throw new Error(
+              `Guest Name "${normalized}" is already taken by another guest. Please choose a different Guest Name.`
+            );
+          }
+          // Already owned by this active guest session
+          return { usernameHash: hash, sessionToken: data.sessionToken || options.sessionToken };
+        }
+      }
+      try {
+        await setDoc(claimRef, {
+          usernameHash: hash,
+          uid,
+          sessionToken: options.sessionToken,
+          expiresAt: options.expiresAt,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          throw err;
+        }
         throw new Error(
-          'This username is already taken and cannot be reused. Please choose a different name.'
+          `Guest Name "${normalized}" is already taken by another guest. Please choose a different Guest Name.`
         );
       }
-      return;
-    }
 
-    // Also guard against legacy profiles created before the usernames registry
-    let existingProfiles = publicProfilesRef.current;
-    if (existingProfiles.length === 0) {
-      const allSnap = await getDocs(
-        query(collection(db, 'publicProfiles'), where('isPublic', '==', true))
-      ).catch(() => null);
-      if (allSnap) {
-        existingProfiles = allSnap.docs.map((d) => d.data() as PublicProfile);
+      if (options.previousName) {
+        const prevClean = sanitizeGuestName(options.previousName);
+        if (prevClean.length >= 2 && prevClean.toLowerCase() !== normalized.toLowerCase()) {
+          const oldHash = await hashUsernameKey(prevClean);
+          void deleteDoc(doc(db, 'usernames', oldHash)).catch(() => {});
+        }
       }
-    }
-    const conflict = existingProfiles.find(
-      (p) => p.uid !== uid && sanitizeGuestName(p.guestName).toLowerCase() === lowerTarget
-    );
-    if (conflict) {
-      throw new Error(
-        'This username is already taken and cannot be reused. Please choose a different name.'
-      );
-    }
-
-    try {
-      await setDoc(claimRef, {
-        usernameHash: hash,
-        uid,
-        createdAt: serverTimestamp(),
-      });
-    } catch {
-      throw new Error(
-        'This username is already taken and cannot be reused. Please choose a different name.'
-      );
-    }
-  }, []);
+      return { usernameHash: hash, sessionToken: options.sessionToken };
+    },
+    []
+  );
 
   const claimUniqueNookId = useCallback(
     async (uid: string, desiredNookId: string, previousNookId?: string): Promise<string> => {
@@ -453,6 +516,223 @@ export default function App() {
     },
     []
   );
+
+  // Purge all guest session data immediately on logout, manual delete, or 24-hour TTL expiration
+  const purgeGuestSessionData = useCallback(
+    async (
+      user: User,
+      guestProfile?: PublicProfile | null,
+      reason: 'expired' | 'logout' | 'manual' = 'expired'
+    ) => {
+      const uid = user.uid;
+      if (purgingGuestUidRef.current === uid) return;
+      purgingGuestUidRef.current = uid;
+      try {
+        // 1. Delete mapped GuestSession token records and release Guest Name claims immediately
+        const usernameHashesToRelease = new Set<string>();
+        if (guestProfile?.guestName) {
+          const cleanName = sanitizeGuestName(guestProfile.guestName);
+          if (cleanName.length >= 2) {
+            usernameHashesToRelease.add(await hashUsernameKey(cleanName));
+          }
+        }
+
+        const storedToken = localStorage.getItem(guestSessionStorageKey(uid));
+        const directToken = guestProfile?.sessionToken || storedToken || '';
+        if (isValidGuestSessionToken(directToken)) {
+          await deleteDoc(doc(db, 'guestSessions', directToken)).catch(() => {});
+        }
+
+        try {
+          const sessionsSnap = await getDocs(
+            query(collection(db, 'guestSessions'), where('uid', '==', uid), limit(20))
+          );
+          for (const sDoc of sessionsSnap.docs) {
+            const sData = sDoc.data() as GuestSession;
+            if (sData.usernameHash) {
+              usernameHashesToRelease.add(sData.usernameHash);
+            }
+            await deleteDoc(sDoc.ref).catch(() => {});
+          }
+        } catch {
+          // Best-effort guest session token cleanup
+        }
+
+        for (const nameHash of usernameHashesToRelease) {
+          await deleteDoc(doc(db, 'usernames', nameHash)).catch(() => {});
+        }
+
+        // 2. Delete direct chats and messages sent by this Guest ID
+        try {
+          const dcSnap = await getDocs(
+            query(
+              collection(db, 'directChats'),
+              where('participants', 'array-contains', uid),
+              limit(50)
+            )
+          );
+          for (const dcDoc of dcSnap.docs) {
+            try {
+              const dmSnap = await getDocs(
+                query(
+                  collection(db, 'directChats', dcDoc.id, 'messages'),
+                  where('participants', 'array-contains', uid),
+                  limit(100)
+                )
+              );
+              const dmBatch = writeBatch(db);
+              let dmCount = 0;
+              dmSnap.docs.forEach((m) => {
+                if ((m.data() as { senderUid?: string }).senderUid === uid) {
+                  dmBatch.delete(m.ref);
+                  dmCount += 1;
+                }
+              });
+              if (dmCount > 0) {
+                await dmBatch.commit().catch(() => {});
+              }
+            } catch {
+              // Best-effort direct message cleanup
+            }
+            await deleteDoc(dcDoc.ref).catch(() => {});
+          }
+        } catch {
+          // Best-effort direct chat cleanup
+        }
+
+        // 3. Delete room memberships, messages sent by this Guest ID, and custom rooms created by this Guest ID
+        try {
+          const allRoomsSnap = await getDocs(
+            query(collection(db, 'rooms'), where('isActive', '==', true), limit(100))
+          );
+          for (const roomDoc of allRoomsSnap.docs) {
+            const r = roomDoc.data() as Room;
+            await deleteDoc(doc(db, 'rooms', r.id, 'members', uid)).catch(() => {});
+            const isGuestOwnedRoom = !r.isFeatured && r.hostUid === uid;
+            if (isGuestOwnedRoom || r.isFeatured || r.id === joinedRoomIdRef.current) {
+              try {
+                const rmSnap = await getDocs(
+                  query(
+                    collection(db, 'rooms', r.id, 'messages'),
+                    where('containerId', '==', r.id),
+                    limit(100)
+                  )
+                );
+                const rmBatch = writeBatch(db);
+                let rmCount = 0;
+                rmSnap.docs.forEach((m) => {
+                  if (
+                    isGuestOwnedRoom ||
+                    (m.data() as { senderUid?: string }).senderUid === uid
+                  ) {
+                    rmBatch.delete(m.ref);
+                    rmCount += 1;
+                  }
+                });
+                if (rmCount > 0) {
+                  await rmBatch.commit().catch(() => {});
+                }
+              } catch {
+                // Best-effort room message cleanup
+              }
+            }
+            if (isGuestOwnedRoom) {
+              await deleteDoc(roomDoc.ref).catch(() => {});
+            }
+          }
+        } catch {
+          // Best-effort room cleanup
+        }
+
+        // 4. Delete guest profile, private docs, blocked list, custom stickers, and friend requests
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'publicProfiles', uid));
+        batch.delete(doc(db, 'users', uid, 'private', 'account'));
+        batch.delete(doc(db, 'users', uid, 'private', 'readCursors'));
+
+        const [blockedSnap, stickerSnap, frSnap] = await Promise.all([
+          getDocs(
+            query(collection(db, 'users', uid, 'blocked'), where('uid', '==', uid), limit(50))
+          ).catch(() => null),
+          getDocs(
+            query(collection(db, 'users', uid, 'stickers'), where('uid', '==', uid), limit(50))
+          ).catch(() => null),
+          getDocs(
+            query(
+              collection(db, 'friendRequests'),
+              where('participants', 'array-contains', uid),
+              limit(50)
+            )
+          ).catch(() => null),
+        ]);
+        blockedSnap?.docs.forEach((d) => batch.delete(d.ref));
+        stickerSnap?.docs.forEach((d) => batch.delete(d.ref));
+        frSnap?.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit().catch(() => {});
+
+        localStorage.removeItem(guestExpiryStorageKey(uid));
+        localStorage.removeItem(guestSessionStorageKey(uid));
+
+        // 5. Delete anonymous Auth session (fallback to signOut)
+        try {
+          await deleteUser(user);
+        } catch {
+          await signOut(auth).catch(() => {});
+        }
+
+        // 6. Reset local state back to Welcome screen
+        setProfile(null);
+        setAccountEmail('');
+        setWelcomeGuestName('');
+        setWelcomePhoto('');
+        setProfileModalState({ open: false, tab: 'profile' });
+        joinedRoomIdRef.current = null;
+        setJoinedRoomId(null);
+        setLeaveRoomPrompt(null);
+        setInVideoStage(false);
+        activeViewRef.current = { kind: 'hub' };
+        setActiveView({ kind: 'hub' });
+
+        if (reason === 'expired') {
+          setAuthError(
+            'Your 24-hour Guest session has ended. Your Guest Name has been reset and all data used from that Guest ID has been auto-deleted.'
+          );
+        }
+      } finally {
+        purgingGuestUidRef.current = null;
+      }
+    },
+    []
+  );
+
+  // Opportunistic 24-hour TTL cleanup sweep for expired guest sessions, display-name claims, and guest profiles
+  const cleanupExpiredGuestSessions = useCallback(async () => {
+    const lastSweep = Number(localStorage.getItem('nook_guest_ttl_sweep_ms') || '0');
+    if (Date.now() - lastSweep < 30 * 60 * 1000) return;
+    localStorage.setItem('nook_guest_ttl_sweep_ms', String(Date.now()));
+    try {
+      // 2-minute skew buffer guarantees cutoff <= server request.time for Firestore security rule verification
+      const cutoff = Timestamp.fromMillis(Date.now() - 2 * 60 * 1000);
+      const expiredSnap = await getDocs(
+        query(collection(db, 'guestSessions'), where('expiresAt', '<=', cutoff), limit(15))
+      );
+      if (expiredSnap.empty) return;
+      const batch = writeBatch(db);
+      expiredSnap.docs.forEach((sDoc) => {
+        const s = sDoc.data() as GuestSession;
+        batch.delete(sDoc.ref);
+        if (s.usernameHash) {
+          batch.delete(doc(db, 'usernames', s.usernameHash));
+        }
+        if (s.uid) {
+          batch.delete(doc(db, 'publicProfiles', s.uid));
+        }
+      });
+      await batch.commit().catch(() => {});
+    } catch {
+      // Best-effort TTL sweep
+    }
+  }, []);
 
   const postRoomSystemEvent = useCallback(
     async (roomId: string, action: 'join' | 'leave', notifyOverride?: boolean) => {
@@ -840,28 +1120,34 @@ export default function App() {
       if (raw) setReadCursors(raw);
     }
 
-    // Ensure Featured Rooms exist
-    for (const seed of FEATURED_ROOMS) {
-      const rRef = doc(db, 'rooms', seed.id);
-      const rSnap = await getDoc(rRef);
-      if (!rSnap.exists()) {
-        await setDoc(rRef, {
-          id: seed.id,
-          name: seed.name,
-          topic: seed.topic,
-          icon: seed.icon,
-          themeIndex: seed.themeIndex,
-          videoEnabled: seed.videoEnabled,
-          isFeatured: true,
-          isActive: true,
-          hostUid: 'system',
-          hostName: 'Nook',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+    // Ensure Featured Rooms exist (only seed once per browser to avoid repeating reads on every load)
+    if (localStorage.getItem('nook_featured_rooms_seeded_v1') !== 'true') {
+      for (const seed of FEATURED_ROOMS) {
+        const rRef = doc(db, 'rooms', seed.id);
+        const rSnap = await getDoc(rRef);
+        if (!rSnap.exists()) {
+          await setDoc(rRef, {
+            id: seed.id,
+            name: seed.name,
+            topic: seed.topic,
+            icon: seed.icon,
+            themeIndex: seed.themeIndex,
+            videoEnabled: seed.videoEnabled,
+            isFeatured: true,
+            isActive: true,
+            hostUid: 'system',
+            hostName: 'Nook',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
+      localStorage.setItem('nook_featured_rooms_seeded_v1', 'true');
     }
-  }, []);
+
+    // Run throttled opportunistic 24-hour TTL cleanup of expired guest sessions
+    void cleanupExpiredGuestSessions();
+  }, [cleanupExpiredGuestSessions]);
 
   // 1. Auth Listener & Profile Bootstrap (always lands on Hub, never auto-enters a room)
   useEffect(() => {
@@ -894,77 +1180,131 @@ export default function App() {
         const profRef = doc(db, 'publicProfiles', user.uid);
         const profSnap = await getDoc(profRef);
 
-        // Registered user signing in via Welcome Screen, brand-new Google user, or legacy registered user without Nook ID:
-        // Show confirmation popup with User Name, Unique Nook ID, Profile Pic & One-Liner Status before entering.
-        const existingForCheck = profSnap.exists() ? (profSnap.data() as PublicProfile) : null;
-        const missingNookId = Boolean(isReg && existingForCheck && !existingForCheck.nookId);
-        if (isReg && (awaitingGoogleConfirmRef.current || !existingForCheck || missingNookId)) {
+        if (isReg) {
           awaitingGoogleConfirmRef.current = false;
-          const existing = existingForCheck;
-          const typedWelcomeName = sanitizeGuestName(welcomeGuestNameRef.current);
-          const initialName = existing ? existing.guestName : typedWelcomeName;
-          const initialNookId = existing?.nookId
-            ? sanitizeNookId(existing.nookId)
-            : suggestNookId(initialName || user.displayName || '', user.email);
-          const initialPhotoDataUrl = existing
-            ? existing.photoDataUrl || ''
-            : welcomePhotoRef.current || '';
-          const initialStatusText = existing?.statusText || '';
-          const resolvedTheme = existing ? existing.themeIndex : themeIndexRef.current;
-          if (existing) {
-            setThemeIndex(resolvedTheme);
-          }
-          setJoinConfirmError(null);
-          setJoinConfirm({
-            mode: 'registered',
-            user,
-            isNewProfile: !existing,
-            existingProfile: existing,
-            initialName,
-            initialNookId,
-            initialPhotoDataUrl,
-            initialStatusText,
-            themeIndex: resolvedTheme,
-            startInEditMode: initialName.length < 2 || !existing?.nookId,
-          });
-          setAuthReady(true);
-          return;
         }
 
         let loadedProfile: PublicProfile;
         if (!profSnap.exists()) {
-          const initialName = sanitizeGuestName(welcomeGuestNameRef.current);
-          if (initialName.length < 2) {
-            // Do not invent a random guest name — return cleanly so user picks their own name
-            await signOut(auth).catch(() => {});
-            setAuthReady(true);
-            return;
+          if (isReg) {
+            // Brand-new Google user: auto-fetch Google name & photo, assign a unique Nook ID seamlessly, and enter Nook directly
+            const googleDisplayName = sanitizeGuestName(user.displayName || '');
+            const emailPrefixName = sanitizeGuestName(
+              (user.email || '').split('@')[0]?.replace(/[._-]+/g, ' ') || ''
+            );
+            const autoName =
+              googleDisplayName.length >= 2
+                ? googleDisplayName
+                : emailPrefixName.length >= 2
+                ? emailPrefixName
+                : 'Nook User';
+            const autoPhoto = user.photoURL || welcomePhotoRef.current || '';
+            const assignedNookId = await claimAutoNookId(user.uid, autoName, user.email).catch(
+              () => ''
+            );
+            if (user.email) {
+              void claimUniqueEmail(user.uid, user.email).catch(() => {});
+            }
+            const newProfile: PublicProfile = {
+              uid: user.uid,
+              guestName: autoName,
+              nookId: assignedNookId,
+              themeIndex: themeIndexRef.current,
+              photoDataUrl: autoPhoto,
+              statusText: '',
+              friendCount: 0,
+              isRegistered: true,
+              isPublic: true,
+              isOnline: true,
+            };
+            await setDoc(profRef, {
+              ...newProfile,
+              lastSeenAt: serverTimestamp(),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            loadedProfile = newProfile;
+            showToast(
+              assignedNookId
+                ? `Welcome to Nook! Your ID is @${assignedNookId} — edit anytime in Profile.`
+                : 'Welcome to Nook! Customize your details anytime in Profile.'
+            );
+          } else {
+            const initialName = sanitizeGuestName(welcomeGuestNameRef.current);
+            if (initialName.length < 2) {
+              // Do not invent a random guest name — return cleanly so user picks their own name
+              await signOut(auth).catch(() => {});
+              setAuthReady(true);
+              return;
+            }
+            const guestExpiresAt = makeExpires24h();
+            const sessionToken = generateGuestSessionToken();
+            const { usernameHash } = await claimUniqueGuestName(user.uid, initialName, {
+              sessionToken,
+              expiresAt: guestExpiresAt,
+            });
+            await setDoc(doc(db, 'guestSessions', sessionToken), {
+              sessionToken,
+              uid: user.uid,
+              guestName: initialName,
+              usernameHash,
+              expiresAt: guestExpiresAt,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            const newProfile: PublicProfile = {
+              uid: user.uid,
+              guestName: initialName,
+              themeIndex: themeIndexRef.current,
+              photoDataUrl: welcomePhotoRef.current || '',
+              statusText: '',
+              friendCount: 0,
+              isRegistered: false,
+              isPublic: true,
+              isOnline: true,
+              sessionToken,
+              expiresAt: guestExpiresAt,
+            };
+            await setDoc(profRef, {
+              ...newProfile,
+              lastSeenAt: serverTimestamp(),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            localStorage.setItem(guestSessionStorageKey(user.uid), sessionToken);
+            localStorage.setItem(
+              guestExpiryStorageKey(user.uid),
+              String(guestExpiresAt.toMillis())
+            );
+            loadedProfile = newProfile;
           }
-          await claimUniqueUsername(user.uid, initialName);
-          const newProfile: PublicProfile = {
-            uid: user.uid,
-            guestName: initialName,
-            themeIndex: themeIndexRef.current,
-            photoDataUrl: welcomePhotoRef.current || '',
-            statusText: '',
-            friendCount: 0,
-            isRegistered: isReg,
-            isPublic: true,
-            isOnline: true,
-          };
-          await setDoc(profRef, {
-            ...newProfile,
-            lastSeenAt: serverTimestamp(),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          loadedProfile = newProfile;
         } else {
+          // Returning account: fetch saved profile directly with zero re-validation or extra prompts
           const existing = profSnap.data() as PublicProfile;
-          // Ensure returning user's username/email claims are registered in the uniqueness registries
-          void claimUniqueUsername(user.uid, existing.guestName).catch(() => {});
-          if (isReg && user.email) {
-            void claimUniqueEmail(user.uid, user.email).catch(() => {});
+          if (!isReg && !existing.isRegistered) {
+            const expiryMs = getGuestExpiryMs(existing, user.uid);
+            if (expiryMs !== null && Date.now() >= expiryMs) {
+              await purgeGuestSessionData(user, existing, 'expired');
+              return;
+            }
+            if (isValidGuestSessionToken(existing.sessionToken)) {
+              const sSnap = await getDoc(doc(db, 'guestSessions', existing.sessionToken)).catch(
+                () => null
+              );
+              if (sSnap && !sSnap.exists()) {
+                await purgeGuestSessionData(user, existing, 'expired');
+                return;
+              }
+              const sData = sSnap?.exists() ? (sSnap.data() as GuestSession) : null;
+              if (sData && sData.expiresAt?.toMillis?.() <= Date.now()) {
+                await purgeGuestSessionData(user, existing, 'expired');
+                return;
+              }
+              localStorage.setItem(guestSessionStorageKey(user.uid), existing.sessionToken);
+            }
+            if (expiryMs !== null) {
+              localStorage.setItem(guestExpiryStorageKey(user.uid), String(expiryMs));
+            }
           }
           const updates: Record<string, unknown> = {
             isOnline: true,
@@ -974,7 +1314,9 @@ export default function App() {
           if (isReg && !existing.isRegistered) {
             updates.isRegistered = true;
           }
-          if (welcomePhotoRef.current && !existing.photoDataUrl) {
+          if (isReg && !existing.photoDataUrl && user.photoURL) {
+            updates.photoDataUrl = user.photoURL;
+          } else if (welcomePhotoRef.current && !existing.photoDataUrl) {
             updates.photoDataUrl = welcomePhotoRef.current;
           }
           await updateDoc(profRef, updates);
@@ -989,7 +1331,14 @@ export default function App() {
 
         await completeSessionBootstrap(user, loadedProfile);
       } catch (err) {
-        console.error('Auth bootstrap error:', err);
+        if (isQuotaExceededError(err)) {
+          setQuotaExceeded(true);
+          setAuthError(
+            'Daily free-tier database read limit has been reached. Quota resets at midnight Pacific time, or you can upgrade the database in Firebase Console.'
+          );
+        } else {
+          console.error('Auth bootstrap error:', err);
+        }
       } finally {
         setAuthReady(true);
       }
@@ -997,37 +1346,76 @@ export default function App() {
 
     return () => unsub();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [completeSessionBootstrap]);
+  }, [completeSessionBootstrap, purgeGuestSessionData]);
+
+  // 1b. Live 24-hour automatic Guest session reset & data purge timer
+  useEffect(() => {
+    if (!firebaseUser || !profile || profile.isRegistered) return;
+    const expiryMs = getGuestExpiryMs(profile, firebaseUser.uid);
+    if (expiryMs === null) return;
+    const remainingMs = expiryMs - Date.now();
+    if (remainingMs <= 0) {
+      void purgeGuestSessionData(firebaseUser, profile, 'expired');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void purgeGuestSessionData(firebaseUser, profile, 'expired');
+    }, remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [firebaseUser, profile, purgeGuestSessionData]);
 
   // 2. Global Authenticated Listeners (Rooms, Blocked, Stickers, DirectChats, Friends, Directory, Reports)
   useEffect(() => {
-    if (!firebaseUser || !profile) return;
-    const uid = firebaseUser.uid;
+    const uid = firebaseUser?.uid;
+    if (!uid || !profile?.uid) return;
+
+    const handleListenerError = (err: unknown, path: string) => {
+      if (isQuotaExceededError(err)) {
+        setQuotaExceeded(true);
+        return;
+      }
+      // Ignore permission errors fired during sign-out/account-switch teardown
+      if (!auth.currentUser) {
+        return;
+      }
+      console.warn(`Firestore snapshot listener error (${path}):`, err);
+    };
 
     // Rooms
     const unsubRooms = onSnapshot(
-      query(collection(db, 'rooms'), where('isActive', '==', true)),
+      query(collection(db, 'rooms'), where('isActive', '==', true), limit(100)),
       (snap) => {
         const now = Date.now();
         const list = snap.docs
           .map((d) => d.data() as Room)
           .filter((r) => r.isFeatured || !r.expiresAt || r.expiresAt.toMillis() > now);
+        const recent = recentlyCreatedRoomRef.current;
+        if (recent && now - recent.createdAtMs < 15_000) {
+          if (!list.some((r) => r.id === recent.room.id)) {
+            list.push(recent.room);
+          } else {
+            recentlyCreatedRoomRef.current = null;
+          }
+        }
+        if (list.length === 0) {
+          localStorage.removeItem('nook_featured_rooms_seeded_v1');
+        }
         setRooms(list);
         setRoomsLoaded(true);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'rooms')
+      (err) => handleListenerError(err, 'rooms')
     );
 
     // Blocked users
     const unsubBlocked = onSnapshot(
-      query(collection(db, 'users', uid, 'blocked'), where('uid', '==', uid)),
+      query(collection(db, 'users', uid, 'blocked'), where('uid', '==', uid), limit(50)),
       (snap) => setBlockedUsers(snap.docs.map((d) => d.data() as BlockedUser)),
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/blocked`)
+      (err) => handleListenerError(err, `users/${uid}/blocked`)
     );
 
     // Custom stickers
     const unsubStickers = onSnapshot(
-      query(collection(db, 'users', uid, 'stickers'), where('uid', '==', uid)),
+      query(collection(db, 'users', uid, 'stickers'), where('uid', '==', uid), limit(25)),
       (snap) => {
         const now = Date.now();
         setCustomStickers(
@@ -1036,12 +1424,16 @@ export default function App() {
             .filter((s) => s.expiresAt.toMillis() > now)
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/stickers`)
+      (err) => handleListenerError(err, `users/${uid}/stickers`)
     );
 
     // Direct Chats
     const unsubDirect = onSnapshot(
-      query(collection(db, 'directChats'), where('participants', 'array-contains', uid)),
+      query(
+        collection(db, 'directChats'),
+        where('participants', 'array-contains', uid),
+        limit(35)
+      ),
       (snap) => {
         const list = snap.docs.map((d) => d.data() as DirectChat);
         list.sort(
@@ -1051,29 +1443,48 @@ export default function App() {
         setDirectChats(list);
         setDirectChatsLoaded(true);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'directChats')
+      (err) => handleListenerError(err, 'directChats')
     );
 
-    // Public Profiles Directory
+    // Public Profiles Directory (filter out expired 24-hour guest profiles)
     const unsubProfiles = onSnapshot(
-      query(collection(db, 'publicProfiles'), where('isPublic', '==', true)),
-      (snap) => setPublicProfiles(snap.docs.map((d) => d.data() as PublicProfile)),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'publicProfiles')
+      query(collection(db, 'publicProfiles'), where('isPublic', '==', true), limit(60)),
+      (snap) => {
+        const now = Date.now();
+        setPublicProfiles(
+          snap.docs
+            .map((d) => d.data() as PublicProfile)
+            .filter((p) => {
+              if (p.isRegistered) return true;
+              const exp = getGuestExpiryMs(p);
+              return exp === null || exp > now;
+            })
+        );
+      },
+      (err) => handleListenerError(err, 'publicProfiles')
     );
 
     // Friends (all signed-in users)
     const unsubFriends = onSnapshot(
-      query(collection(db, 'friendRequests'), where('participants', 'array-contains', uid)),
+      query(
+        collection(db, 'friendRequests'),
+        where('participants', 'array-contains', uid),
+        limit(50)
+      ),
       (snap) => {
         setFriendRequests(snap.docs.map((d) => d.data() as FriendRequest));
         setFriendRequestsLoaded(true);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests')
+      (err) => handleListenerError(err, 'friendRequests')
     );
 
     // Multi-friend conference calls where current user is invited
     const unsubFriendCalls = onSnapshot(
-      query(collection(db, 'friendCalls'), where('invitedUids', 'array-contains', uid)),
+      query(
+        collection(db, 'friendCalls'),
+        where('invitedUids', 'array-contains', uid),
+        limit(15)
+      ),
       (snap) => {
         const active = snap.docs
           .map((d) => d.data() as FriendCall)
@@ -1081,15 +1492,15 @@ export default function App() {
         active.sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0));
         setFriendCalls(active);
       },
-      () => {
-        // Ignore if not registered or no active friend calls
+      (err) => {
+        if (isQuotaExceededError(err)) setQuotaExceeded(true);
       }
     );
 
     // Reports (if Global Admin -> all; else rooms where user is host)
     const reportsQuery = isGlobalAdmin
-      ? collection(db, 'reports')
-      : query(collection(db, 'reports'), where('roomHostUid', '==', uid));
+      ? query(collection(db, 'reports'), limit(35))
+      : query(collection(db, 'reports'), where('roomHostUid', '==', uid), limit(35));
     const unsubReports = onSnapshot(
       reportsQuery,
       (snap) => {
@@ -1100,8 +1511,8 @@ export default function App() {
         );
         setReports(list);
       },
-      () => {
-        // Ignore if user hosts no rooms
+      (err) => {
+        if (isQuotaExceededError(err)) setQuotaExceeded(true);
       }
     );
 
@@ -1115,53 +1526,54 @@ export default function App() {
       unsubFriendCalls();
       unsubReports();
     };
-  }, [firebaseUser, profile?.uid, isGlobalAdmin]);
+  }, [firebaseUser?.uid, profile?.uid, isGlobalAdmin]);
 
-  // 3. Per-Room Message & Member Listeners (computes live unread & typing across rooms without setting presence!)
+  // 3. Active Joined Room Message & Member Listeners (scoped strictly to joinedRoomId to prevent read fanout!)
   useEffect(() => {
-    if (!firebaseUser || rooms.length === 0) return;
+    const uid = firebaseUser?.uid;
+    if (!uid || !joinedRoomId) return;
 
-    const unsubs: (() => void)[] = [];
-    rooms.forEach((room) => {
-      const msgQ = query(
-        collection(db, 'rooms', room.id, 'messages'),
-        where('containerId', '==', room.id)
-      );
-      unsubs.push(
-        onSnapshot(
-          msgQ,
-          (snap) => {
-            const list = snap.docs.map((d) => d.data() as ChatMessage);
-            list.sort((a, b) => {
-              const diff = getMessageSortTime(a) - getMessageSortTime(b);
-              return diff !== 0 ? diff : a.id.localeCompare(b.id);
-            });
-            setRoomMessagesMap((prev) => ({ ...prev, [room.id]: list }));
-          },
-          () => {}
-        )
-      );
+    const msgQ = query(
+      collection(db, 'rooms', joinedRoomId, 'messages'),
+      where('containerId', '==', joinedRoomId),
+      limit(100)
+    );
+    const unsubMsgs = onSnapshot(
+      msgQ,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as ChatMessage);
+        list.sort((a, b) => {
+          const diff = getMessageSortTime(a) - getMessageSortTime(b);
+          return diff !== 0 ? diff : a.id.localeCompare(b.id);
+        });
+        setRoomMessagesMap((prev) => ({ ...prev, [joinedRoomId]: list }));
+      },
+      (err) => {
+        if (isQuotaExceededError(err)) setQuotaExceeded(true);
+      }
+    );
 
-      const memQ = query(
-        collection(db, 'rooms', room.id, 'members'),
-        where('roomId', '==', room.id)
-      );
-      unsubs.push(
-        onSnapshot(
-          memQ,
-          (snap) => {
-            const list = snap.docs.map((d) => d.data() as RoomMember);
-            setRoomMembersMap((prev) => ({ ...prev, [room.id]: list }));
-          },
-          () => {}
-        )
-      );
-    });
+    const memQ = query(
+      collection(db, 'rooms', joinedRoomId, 'members'),
+      where('roomId', '==', joinedRoomId),
+      limit(60)
+    );
+    const unsubMembers = onSnapshot(
+      memQ,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as RoomMember);
+        setRoomMembersMap((prev) => ({ ...prev, [joinedRoomId]: list }));
+      },
+      (err) => {
+        if (isQuotaExceededError(err)) setQuotaExceeded(true);
+      }
+    );
 
     return () => {
-      unsubs.forEach((u) => u());
+      unsubMsgs();
+      unsubMembers();
     };
-  }, [firebaseUser, rooms]);
+  }, [firebaseUser?.uid, joinedRoomId]);
 
   // 4. Joined Room Presence & Mutes (stays active in background even while replying in 1-to-1 chats!)
   const viewedRoomId = activeView.kind === 'room' ? activeView.roomId : null;
@@ -1169,6 +1581,10 @@ export default function App() {
   // Clean up if joined custom room is deleted or expired
   useEffect(() => {
     if (!roomsLoaded || !joinedRoomId) return;
+    const recent = recentlyCreatedRoomRef.current;
+    if (recent && recent.room.id === joinedRoomId && Date.now() - recent.createdAtMs < 15_000) {
+      return;
+    }
     if (!rooms.some((r) => r.id === joinedRoomId)) {
       joinedRoomIdRef.current = null;
       setJoinedRoomId(null);
@@ -1223,23 +1639,31 @@ export default function App() {
     // Listen to room mutes (admin sees all; room host filters by roomHostUid; regular guest queries their own mute)
     const joinedRoomObj = roomsRef.current.find((r) => r.id === joinedRoomId);
     const muteQ = isGlobalAdmin
-      ? query(collection(db, 'rooms', joinedRoomId, 'mutes'), where('roomId', '==', joinedRoomId))
+      ? query(
+          collection(db, 'rooms', joinedRoomId, 'mutes'),
+          where('roomId', '==', joinedRoomId),
+          limit(50)
+        )
       : joinedRoomObj?.hostUid === uid
       ? query(
           collection(db, 'rooms', joinedRoomId, 'mutes'),
           where('roomId', '==', joinedRoomId),
-          where('roomHostUid', '==', uid)
+          where('roomHostUid', '==', uid),
+          limit(50)
         )
       : query(
           collection(db, 'rooms', joinedRoomId, 'mutes'),
           where('roomId', '==', joinedRoomId),
-          where('uid', '==', uid)
+          where('uid', '==', uid),
+          limit(5)
         );
 
     const unsubMutes = onSnapshot(
       muteQ,
       (snap) => setActiveRoomMutes(snap.docs.map((d) => d.data() as RoomMute)),
-      () => {}
+      (err) => {
+        if (isQuotaExceededError(err)) setQuotaExceeded(true);
+      }
     );
 
     return () => {
@@ -1256,15 +1680,18 @@ export default function App() {
 
   // Mark messages seen & update readCursor ONLY while actively viewing the room (so background room accumulates unread badge!)
   useEffect(() => {
-    if (!firebaseUser || !profile || !viewedRoomId) return;
+    const uid = firebaseUser?.uid;
+    const guestName = profile?.guestName;
+    if (!uid || !guestName || !viewedRoomId) return;
     const msgs = roomMessagesMap[viewedRoomId] || [];
     if (msgs.length === 0) return;
 
-    const uid = firebaseUser.uid;
-    const now = Date.now();
+    const latestMsgMs = msgs[msgs.length - 1]?.createdAt?.toMillis?.() || 0;
+    const targetCursor = Math.max(Date.now(), latestMsgMs + 500);
     setReadCursors((prev) => {
-      if ((prev[viewedRoomId] || 0) >= now - 1000) return prev;
-      const next = { ...prev, [viewedRoomId]: now };
+      const existing = prev[viewedRoomId] || 0;
+      if (existing >= latestMsgMs && existing >= targetCursor - 5000) return prev;
+      const next = { ...prev, [viewedRoomId]: targetCursor };
       void setDoc(doc(db, 'users', uid, 'private', 'readCursors'), {
         uid,
         cursors: next,
@@ -1273,24 +1700,26 @@ export default function App() {
       return next;
     });
 
-    // Update seenBy on up to 5 latest unseen messages from others
+    // Update seenBy on up to 5 latest unseen messages from others (deduplicated per message ID)
     const unseen = msgs
       .filter(
         (m) =>
           m.type !== 'system' &&
           m.senderUid !== uid &&
           !blockedUids.has(m.senderUid) &&
-          !(m.seenBy && m.seenBy[uid])
+          !(m.seenBy && m.seenBy[uid]) &&
+          !seenWrittenIdsRef.current.has(`room:${viewedRoomId}:${m.id}`)
       )
       .slice(-5);
 
     unseen.forEach((m) => {
+      seenWrittenIdsRef.current.add(`room:${viewedRoomId}:${m.id}`);
       void updateDoc(doc(db, 'rooms', viewedRoomId, 'messages', m.id), {
-        [`seenBy.${uid}`]: profile.guestName,
+        [`seenBy.${uid}`]: guestName,
         updatedAt: serverTimestamp(),
       }).catch(() => {});
     });
-  }, [viewedRoomId, roomMessagesMap, firebaseUser, profile, blockedUids]);
+  }, [viewedRoomId, roomMessagesMap, firebaseUser?.uid, profile?.guestName, blockedUids]);
 
   // 5. Active Direct Chat Messages & Calls Listener (Real-time WhatsApp-smooth sync)
   const enteredDirectChatId = activeView.kind === 'direct' ? activeView.chatId : null;
@@ -1319,7 +1748,8 @@ export default function App() {
     // Query matches firestore.rules allow list (`request.auth.uid in existing().participants`) with zero composite index needed
     const qMsgs = query(
       collection(db, 'directChats', enteredDirectChatId, 'messages'),
-      where('participants', 'array-contains', uid)
+      where('participants', 'array-contains', uid),
+      limit(100)
     );
     const unsubMsgs = onSnapshot(
       qMsgs,
@@ -1332,13 +1762,18 @@ export default function App() {
         setDirectMessages(list);
       },
       (err) => {
-        console.error('Direct chat messages listener error:', err);
+        if (isQuotaExceededError(err)) {
+          setQuotaExceeded(true);
+        } else {
+          console.error('Direct chat messages listener error:', err);
+        }
       }
     );
 
     const qCalls = query(
       collection(db, 'directChats', enteredDirectChatId, 'calls'),
-      where('chatId', '==', enteredDirectChatId)
+      where('chatId', '==', enteredDirectChatId),
+      limit(10)
     );
     const unsubCalls = onSnapshot(
       qCalls,
@@ -1366,7 +1801,11 @@ export default function App() {
         });
       },
       (err) => {
-        console.error('Direct chat calls listener error:', err);
+        if (isQuotaExceededError(err)) {
+          setQuotaExceeded(true);
+        } else {
+          console.error('Direct chat calls listener error:', err);
+        }
       }
     );
 
@@ -1378,16 +1817,20 @@ export default function App() {
 
   // Mark 1-to-1 direct messages seen & advance readCursor in real time
   useEffect(() => {
-    if (!firebaseUser || !profile || !enteredDirectChatId) return;
+    const uid = firebaseUser?.uid;
+    const guestName = profile?.guestName;
+    if (!uid || !guestName || !enteredDirectChatId) return;
     if (directMessages.length === 0) return;
 
-    const uid = firebaseUser.uid;
     const chatLastMs =
       directChatsRef.current.find((c) => c.id === enteredDirectChatId)?.lastMessageAt?.toMillis?.() || 0;
     const latestMsgMs = directMessages[directMessages.length - 1]?.createdAt?.toMillis?.() || 0;
     const targetCursor = Math.max(Date.now() + 1500, chatLastMs + 1000, latestMsgMs + 1000);
     setReadCursors((prev) => {
-      if ((prev[enteredDirectChatId] || 0) >= targetCursor - 500) return prev;
+      const existing = prev[enteredDirectChatId] || 0;
+      if (existing >= Math.max(chatLastMs, latestMsgMs) && existing >= targetCursor - 5000) {
+        return prev;
+      }
       const next = { ...prev, [enteredDirectChatId]: targetCursor };
       void setDoc(doc(db, 'users', uid, 'private', 'readCursors'), {
         uid,
@@ -1402,17 +1845,19 @@ export default function App() {
         (m) =>
           m.senderUid !== uid &&
           !blockedUids.has(m.senderUid) &&
-          !(m.seenBy && m.seenBy[uid])
+          !(m.seenBy && m.seenBy[uid]) &&
+          !seenWrittenIdsRef.current.has(`direct:${enteredDirectChatId}:${m.id}`)
       )
       .slice(-8);
 
     unseen.forEach((m) => {
+      seenWrittenIdsRef.current.add(`direct:${enteredDirectChatId}:${m.id}`);
       void updateDoc(doc(db, 'directChats', enteredDirectChatId, 'messages', m.id), {
-        [`seenBy.${uid}`]: profile.guestName,
+        [`seenBy.${uid}`]: guestName,
         updatedAt: serverTimestamp(),
       }).catch(() => {});
     });
-  }, [enteredDirectChatId, directMessages, firebaseUser, profile, blockedUids]);
+  }, [enteredDirectChatId, directMessages, firebaseUser?.uid, profile?.guestName, blockedUids]);
 
   // Computed Room Lists, Unread Counts & Typing Indicators
   const featuredRooms = useMemo(() => {
@@ -1443,18 +1888,23 @@ export default function App() {
         return;
       }
       const cursor = readCursors[r.id] || 0;
-      const msgs = roomMessagesMap[r.id] || [];
-      result[r.id] = msgs.filter(
-        (m) =>
-          m.type !== 'system' &&
-          m.senderUid !== uid &&
-          !blockedUids.has(m.senderUid) &&
-          (!m.expiresAt || m.expiresAt.toMillis() > now) &&
-          (m.createdAt?.toMillis?.() || 0) > cursor
-      ).length;
+      if (r.id === joinedRoomId) {
+        const msgs = roomMessagesMap[r.id] || [];
+        result[r.id] = msgs.filter(
+          (m) =>
+            m.type !== 'system' &&
+            m.senderUid !== uid &&
+            !blockedUids.has(m.senderUid) &&
+            (!m.expiresAt || m.expiresAt.toMillis() > now) &&
+            (m.createdAt?.toMillis?.() || 0) > cursor
+        ).length;
+      } else {
+        const lastMs = r.lastMessageAt?.toMillis?.() || 0;
+        result[r.id] = cursor > 0 && lastMs > cursor ? 1 : 0;
+      }
     });
     return result;
-  }, [rooms, roomMessagesMap, readCursors, viewedRoomId, firebaseUser?.uid, blockedUids]);
+  }, [rooms, roomMessagesMap, readCursors, viewedRoomId, joinedRoomId, firebaseUser?.uid, blockedUids]);
 
   const totalUnread = useMemo(
     () => Object.values(unreadByRoom).reduce((acc, n) => acc + n, 0),
@@ -1531,6 +1981,82 @@ export default function App() {
     }
   };
 
+  const handleDoItLaterJoinConfirm = async () => {
+    if (!joinConfirm || joinConfirm.mode !== 'registered') return;
+    setJoinConfirmError(null);
+    setJoinConfirmSubmitting(true);
+    try {
+      const { user, isNewProfile, existingProfile, initialName, initialPhotoDataUrl, initialStatusText, themeIndex: confirmTheme } = joinConfirm;
+      const rawName = sanitizeGuestName(existingProfile?.guestName || initialName || user.displayName || '');
+      const safeName = rawName.length >= 2 ? rawName.slice(0, 24) : 'Nook User';
+      const existingNookId = existingProfile?.nookId ? sanitizeNookId(existingProfile.nookId) : '';
+      const safePhoto = existingProfile?.photoDataUrl || initialPhotoDataUrl || user.photoURL || '';
+      const safeStatus = (existingProfile?.statusText || initialStatusText || '').trim().slice(0, 80);
+
+      if (user.email) {
+        await claimUniqueEmail(user.uid, user.email);
+      }
+
+      if (!existingNookId) {
+        localStorage.setItem(`nook_id_deferred_${user.uid}`, 'true');
+      }
+
+      const profRef = doc(db, 'publicProfiles', user.uid);
+      let loadedProfile: PublicProfile;
+      if (isNewProfile || !existingProfile) {
+        const newProfile: PublicProfile = {
+          uid: user.uid,
+          guestName: safeName,
+          nookId: '',
+          themeIndex: confirmTheme,
+          photoDataUrl: safePhoto,
+          statusText: safeStatus,
+          friendCount: 0,
+          isRegistered: true,
+          isPublic: true,
+          isOnline: true,
+        };
+        await setDoc(profRef, {
+          ...newProfile,
+          lastSeenAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        loadedProfile = newProfile;
+      } else {
+        await updateDoc(profRef, {
+          isRegistered: true,
+          isOnline: true,
+          lastSeenAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        loadedProfile = {
+          ...existingProfile,
+          isRegistered: true,
+          isOnline: true,
+        };
+      }
+
+      setThemeIndex(loadedProfile.themeIndex);
+      setJoinConfirm(null);
+      await completeSessionBootstrap(user, loadedProfile);
+      showToast('Welcome to Nook! You can customize your profile & Nook ID anytime in Profile.');
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        setQuotaExceeded(true);
+        setJoinConfirmError(
+          'Daily free-tier database read limit has been reached. Quota resets at midnight Pacific time, or upgrade the database in Firebase Console.'
+        );
+      } else {
+        setJoinConfirmError(
+          err instanceof Error ? err.message : 'Could not complete sign-in. Please try again.'
+        );
+      }
+    } finally {
+      setJoinConfirmSubmitting(false);
+    }
+  };
+
   const handleProceedJoinConfirm = async (payload: JoinConfirmPayload) => {
     if (!joinConfirm) return;
     setJoinConfirmError(null);
@@ -1556,8 +2082,14 @@ export default function App() {
             const cred = await signInAnonymously(auth);
             guestUser = cred.user;
           }
-          // Enforce unique non-repeatable username across all accounts
-          await claimUniqueUsername(guestUser.uid, safeName);
+
+          // Map Guest Name to a unique cryptographic session token with a strict 24-hour TTL
+          const guestExpiresAt = makeExpires24h();
+          const sessionToken = generateGuestSessionToken();
+          const { usernameHash } = await claimUniqueGuestName(guestUser.uid, safeName, {
+            sessionToken,
+            expiresAt: guestExpiresAt,
+          });
 
           const newProfile: PublicProfile = {
             uid: guestUser.uid,
@@ -1569,13 +2101,33 @@ export default function App() {
             isRegistered: false,
             isPublic: true,
             isOnline: true,
+            sessionToken,
+            expiresAt: guestExpiresAt,
           };
-          await setDoc(doc(db, 'publicProfiles', guestUser.uid), {
+
+          const guestBatch = writeBatch(db);
+          guestBatch.set(doc(db, 'guestSessions', sessionToken), {
+            sessionToken,
+            uid: guestUser.uid,
+            guestName: safeName,
+            usernameHash,
+            expiresAt: guestExpiresAt,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          guestBatch.set(doc(db, 'publicProfiles', guestUser.uid), {
             ...newProfile,
             lastSeenAt: serverTimestamp(),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+          await guestBatch.commit();
+
+          localStorage.setItem(guestSessionStorageKey(guestUser.uid), sessionToken);
+          localStorage.setItem(
+            guestExpiryStorageKey(guestUser.uid),
+            String(guestExpiresAt.toMillis())
+          );
           awaitingGuestConfirmRef.current = false;
           setJoinConfirm(null);
           await completeSessionBootstrap(guestUser, newProfile);
@@ -1596,7 +2148,7 @@ export default function App() {
         return;
       }
 
-      // Registered Google user confirmation: enforce unique username, unique Nook ID, and unique email
+      // Registered Google user confirmation: display name can repeat; enforce unique Nook ID and unique email
       const { user, isNewProfile, existingProfile, themeIndex: confirmTheme } = joinConfirm;
       const cleanNookId = sanitizeNookId(payload.nookId);
       if (!isValidNookId(cleanNookId)) {
@@ -1606,7 +2158,6 @@ export default function App() {
         return;
       }
 
-      await claimUniqueUsername(user.uid, safeName);
       if (user.email) {
         await claimUniqueEmail(user.uid, user.email);
       }
@@ -1664,13 +2215,21 @@ export default function App() {
         };
       }
 
+      localStorage.removeItem(`nook_id_deferred_${user.uid}`);
       setThemeIndex(loadedProfile.themeIndex);
       setJoinConfirm(null);
       await completeSessionBootstrap(user, loadedProfile);
     } catch (err) {
-      setJoinConfirmError(
-        err instanceof Error ? err.message : 'Could not complete sign-in. Please try again.'
-      );
+      if (isQuotaExceededError(err)) {
+        setQuotaExceeded(true);
+        setJoinConfirmError(
+          'Daily free-tier database read limit has been reached. Quota resets at midnight Pacific time, or upgrade the database in Firebase Console.'
+        );
+      } else {
+        setJoinConfirmError(
+          err instanceof Error ? err.message : 'Could not complete sign-in. Please try again.'
+        );
+      }
     } finally {
       setJoinConfirmSubmitting(false);
     }
@@ -1699,8 +2258,29 @@ export default function App() {
       await updateDoc(doc(db, 'publicProfiles', cred.user.uid), {
         isRegistered: true,
         nookId: assignedNookId,
+        sessionToken: '',
         updatedAt: serverTimestamp(),
       });
+      // Release old 24-hour guest session token & display-name claim once upgraded to registered Google account
+      const oldSessionToken =
+        profile.sessionToken ||
+        localStorage.getItem(guestSessionStorageKey(cred.user.uid)) ||
+        (previousAnonUid ? localStorage.getItem(guestSessionStorageKey(previousAnonUid)) : '') ||
+        '';
+      if (isValidGuestSessionToken(oldSessionToken)) {
+        void deleteDoc(doc(db, 'guestSessions', oldSessionToken)).catch(() => {});
+      }
+      localStorage.removeItem(guestExpiryStorageKey(cred.user.uid));
+      localStorage.removeItem(guestSessionStorageKey(cred.user.uid));
+      if (previousAnonUid) {
+        localStorage.removeItem(guestExpiryStorageKey(previousAnonUid));
+        localStorage.removeItem(guestSessionStorageKey(previousAnonUid));
+      }
+      const prevGuestName = sanitizeGuestName(profile.guestName);
+      if (prevGuestName.length >= 2) {
+        const oldHash = await hashUsernameKey(prevGuestName);
+        void deleteDoc(doc(db, 'usernames', oldHash)).catch(() => {});
+      }
       if (nextEmail) {
         await updateDoc(doc(db, 'users', cred.user.uid, 'private', 'account'), {
           email: nextEmail,
@@ -1709,14 +2289,28 @@ export default function App() {
         setAccountEmail(nextEmail);
       }
       setProfile((prev) =>
-        prev ? { ...prev, isRegistered: true, nookId: assignedNookId } : prev
+        prev ? { ...prev, isRegistered: true, nookId: assignedNookId, sessionToken: '' } : prev
       );
       showToast(`Registered! Your Nook ID is @${assignedNookId} (editable in Profile).`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('credential-already-in-use')) {
-        // Account is already registered once — clean up temporary anonymous profile and sign into existing account
+        // Account is already registered once — clean up temporary guest session token, display-name claim & profile, then sign into existing account
         if (previousAnonUid) {
+          const oldToken =
+            profile.sessionToken ||
+            localStorage.getItem(guestSessionStorageKey(previousAnonUid)) ||
+            '';
+          if (isValidGuestSessionToken(oldToken)) {
+            await deleteDoc(doc(db, 'guestSessions', oldToken)).catch(() => {});
+          }
+          localStorage.removeItem(guestExpiryStorageKey(previousAnonUid));
+          localStorage.removeItem(guestSessionStorageKey(previousAnonUid));
+          const prevGuestName = sanitizeGuestName(profile.guestName);
+          if (prevGuestName.length >= 2) {
+            const oldHash = await hashUsernameKey(prevGuestName);
+            await deleteDoc(doc(db, 'usernames', oldHash)).catch(() => {});
+          }
           await deleteDoc(doc(db, 'publicProfiles', previousAnonUid)).catch(() => {});
         }
         const pendingCred = GoogleAuthProvider.credentialFromError(err as never);
@@ -1741,20 +2335,27 @@ export default function App() {
     videoEnabled: boolean;
     notifyJoinLeave: boolean;
   }) => {
-    if (!firebaseUser || !profile) return;
+    if (!firebaseUser || !profile) {
+      throw new Error('Please sign in first before creating a room.');
+    }
+    const cleanName = data.name.trim().slice(0, 32);
+    const cleanTopic = data.topic.trim().slice(0, 80);
+    const rawHostName = sanitizeGuestName(profile.guestName || 'Host').slice(0, 24);
+    const safeHostName = rawHostName.length >= 2 ? rawHostName : 'Host';
+    const safeThemeIndex = Math.max(0, Math.min(5, Math.round(data.themeIndex)));
     const roomId = `room_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const newRoom: Room = {
       id: roomId,
-      name: data.name,
-      topic: data.topic,
+      name: cleanName,
+      topic: cleanTopic,
       icon: data.icon,
-      themeIndex: data.themeIndex,
-      videoEnabled: data.videoEnabled,
-      notifyJoinLeave: data.notifyJoinLeave,
+      themeIndex: safeThemeIndex,
+      videoEnabled: Boolean(data.videoEnabled),
+      notifyJoinLeave: Boolean(data.notifyJoinLeave),
       isFeatured: false,
       isActive: true,
       hostUid: firebaseUser.uid,
-      hostName: profile.guestName,
+      hostName: safeHostName,
       expiresAt: makeExpires24h(),
     };
     try {
@@ -1763,12 +2364,30 @@ export default function App() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      recentlyCreatedRoomRef.current = { room: newRoom, createdAtMs: Date.now() };
+      setRooms((prev) => {
+        if (prev.some((r) => r.id === roomId)) return prev;
+        const next = [...prev, newRoom];
+        roomsRef.current = next;
+        return next;
+      });
       if (joinedRoomIdRef.current) {
         void postRoomSystemEvent(joinedRoomIdRef.current, 'leave');
       }
-      enterRoomImmediate(roomId, data.notifyJoinLeave);
+      enterRoomImmediate(roomId, newRoom.notifyJoinLeave);
+      showToast(`Created "${newRoom.name}".`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `rooms/${roomId}`);
+      if (isQuotaExceededError(err)) {
+        setQuotaExceeded(true);
+        throw new Error('Daily database limit reached. Please try again later.');
+      }
+      console.error('Create room error:', err);
+      const code = (err as { code?: string })?.code;
+      throw new Error(
+        code === 'permission-denied'
+          ? 'Could not create room due to permissions. Check the room name and topic and try again.'
+          : 'Could not create room right now. Please try again.'
+      );
     }
   };
 
@@ -2389,6 +3008,14 @@ export default function App() {
   // Delete Account & Personal Data
   const handleDeleteAccount = async () => {
     if (!firebaseUser) return;
+    if (profile && !profile.isRegistered) {
+      if (joinedRoomIdRef.current) {
+        await postRoomSystemEvent(joinedRoomIdRef.current, 'leave');
+      }
+      await purgeGuestSessionData(firebaseUser, profile, 'manual');
+      showToast('Your Guest Name has been reset and all data from this Guest ID has been deleted.');
+      return;
+    }
     const uid = firebaseUser.uid;
     try {
       const batch = writeBatch(db);
@@ -2404,13 +3031,21 @@ export default function App() {
 
       rooms.forEach((r) => {
         batch.delete(doc(db, 'rooms', r.id, 'members', uid));
+        if (!r.isFeatured && r.hostUid === uid) {
+          batch.delete(doc(db, 'rooms', r.id));
+        }
       });
 
       friendRequests.forEach((f) => {
         batch.delete(doc(db, 'friendRequests', f.id));
       });
 
+      directChats.forEach((c) => {
+        batch.delete(doc(db, 'directChats', c.id));
+      });
+
       await batch.commit();
+      localStorage.removeItem(guestExpiryStorageKey(uid));
 
       try {
         await deleteUser(firebaseUser);
@@ -2832,10 +3467,39 @@ export default function App() {
     );
   }
 
+  const quotaBanner = quotaExceeded ? (
+    <div
+      role="alert"
+      className="w-full bg-amber-500/15 border-b border-amber-500/35 px-4 py-2.5 text-xs text-[var(--nook-text)] flex flex-wrap items-center justify-between gap-2 shrink-0 z-40"
+    >
+      <p className="leading-snug">
+        <span className="font-semibold">Daily database quota reached:</span> Free-tier read quota resets at midnight Pacific time, or you can upgrade the Firestore database now.
+      </p>
+      <div className="flex items-center gap-2 shrink-0">
+        <a
+          href={FIRESTORE_UPGRADE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="px-3 py-1 rounded-lg bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] font-semibold hover:opacity-95"
+        >
+          Upgrade Database
+        </a>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="px-2.5 py-1 rounded-lg border border-[var(--nook-border)] bg-[var(--nook-surface)] hover:bg-[var(--nook-surface-2)] font-medium cursor-pointer"
+        >
+          Retry
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   // Screen 1: Single-Page Non-Scrolling Welcome Screen
   if (!firebaseUser || !profile) {
     return (
       <>
+        {quotaBanner}
         <WelcomeScreen
           guestName={welcomeGuestName}
           setGuestName={setWelcomeGuestName}
@@ -2882,10 +3546,16 @@ export default function App() {
             joinConfirm?.mode === 'registered' ? joinConfirm.isNewProfile : false
           }
           initialName={joinConfirm?.initialName || ''}
+          initialEmail={
+            joinConfirm?.mode === 'registered' ? joinConfirm.initialEmail : ''
+          }
           initialNookId={
             joinConfirm?.mode === 'registered' ? joinConfirm.initialNookId : ''
           }
           initialPhotoDataUrl={joinConfirm?.initialPhotoDataUrl || ''}
+          googlePhotoUrl={
+            joinConfirm?.mode === 'registered' ? joinConfirm.googlePhotoUrl : ''
+          }
           initialStatusText={
             joinConfirm?.mode === 'registered' ? joinConfirm.initialStatusText : ''
           }
@@ -2893,7 +3563,24 @@ export default function App() {
           startInEditMode={joinConfirm?.startInEditMode ?? false}
           submitting={joinConfirmSubmitting}
           error={joinConfirmError}
+          onCheckNookIdAvailable={
+            joinConfirm?.mode === 'registered'
+              ? async (candidateId: string) => {
+                  const clean = sanitizeNookId(candidateId);
+                  if (!isValidNookId(clean)) return false;
+                  const snap = await getDoc(doc(db, 'nookIds', clean));
+                  if (!snap.exists()) return true;
+                  const ownerUid = (snap.data() as { uid?: string }).uid;
+                  return ownerUid === joinConfirm.user.uid;
+                }
+              : undefined
+          }
           onCancel={() => void handleCancelJoinConfirm()}
+          onDoItLater={
+            joinConfirm?.mode === 'registered'
+              ? () => void handleDoItLaterJoinConfirm()
+              : undefined
+          }
           onProceed={handleProceedJoinConfirm}
         />
       </>
@@ -2975,6 +3662,7 @@ export default function App() {
 
   return (
     <div className="h-dvh w-full flex flex-col bg-[var(--nook-bg)] text-[var(--nook-text)] overflow-hidden">
+      {quotaBanner}
       <HubTopBar
         profile={profile}
         pendingDirectCount={inboxBadgeCount}
@@ -3448,25 +4136,52 @@ export default function App() {
         }}
         onPreviewTheme={(idx) => setPreviewThemeIndex(idx)}
         onSaveProfile={async (updates) => {
-          // Enforce non-repeatable username across all accounts
-          if (
+          // Registered users: display names can repeat; only validate Nook ID or email if actually changed.
+          // Guests: Guest Name can only be used once and cannot collide with another guest.
+          let nextNookId = profile.nookId || '';
+          if (profile.isRegistered) {
+            const desiredNookId = sanitizeNookId(updates.nookId || '');
+            const currentNookId = sanitizeNookId(profile.nookId || '');
+            if (desiredNookId && desiredNookId !== currentNookId) {
+              nextNookId = await claimUniqueNookId(
+                firebaseUser.uid,
+                desiredNookId,
+                profile.nookId
+              );
+              localStorage.removeItem(`nook_id_deferred_${firebaseUser.uid}`);
+            }
+            const desiredEmail = (updates.email || '').trim().toLowerCase();
+            const currentEmail = (accountEmail || '').trim().toLowerCase();
+            if (desiredEmail && desiredEmail !== currentEmail) {
+              await claimUniqueEmail(firebaseUser.uid, desiredEmail);
+            }
+          } else if (
             sanitizeGuestName(updates.guestName).toLowerCase() !==
             sanitizeGuestName(profile.guestName).toLowerCase()
           ) {
-            await claimUniqueUsername(firebaseUser.uid, updates.guestName);
-          }
-
-          // Enforce unique Nook ID & non-repeatable email for registered users
-          let nextNookId = profile.nookId || '';
-          if (profile.isRegistered) {
-            nextNookId = await claimUniqueNookId(
+            const activeToken =
+              profile.sessionToken ||
+              localStorage.getItem(guestSessionStorageKey(firebaseUser.uid)) ||
+              generateGuestSessionToken();
+            const existingExpiryMs = getGuestExpiryMs(profile, firebaseUser.uid);
+            const remainingExpiresAt =
+              existingExpiryMs && existingExpiryMs > Date.now()
+                ? Timestamp.fromMillis(existingExpiryMs)
+                : makeExpires24h();
+            const { usernameHash } = await claimUniqueGuestName(
               firebaseUser.uid,
-              updates.nookId,
-              profile.nookId
+              updates.guestName,
+              {
+                sessionToken: activeToken,
+                expiresAt: remainingExpiresAt,
+                previousName: profile.guestName,
+              }
             );
-            if (updates.email) {
-              await claimUniqueEmail(firebaseUser.uid, updates.email);
-            }
+            await updateDoc(doc(db, 'guestSessions', activeToken), {
+              guestName: sanitizeGuestName(updates.guestName),
+              usernameHash,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
           }
 
           const safeStatus = profile.isRegistered ? updates.statusText.trim().slice(0, 80) : '';
@@ -3565,6 +4280,12 @@ export default function App() {
         onSignOut={async () => {
           if (joinedRoomIdRef.current) {
             await postRoomSystemEvent(joinedRoomIdRef.current, 'leave');
+          }
+          if (!profile.isRegistered || firebaseUser.isAnonymous) {
+            // Immediately delete guest session token, display-name mapping, and all session data on logout
+            await purgeGuestSessionData(firebaseUser, profile, 'logout');
+            showToast('Signed out. Your guest session and all data have been immediately deleted.');
+            return;
           }
           joinedRoomIdRef.current = null;
           setJoinedRoomId(null);

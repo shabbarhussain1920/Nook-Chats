@@ -25,10 +25,16 @@ export const Avatar: React.FC<AvatarProps> = ({
   size = 'md',
   className = '',
 }) => {
+  const [imgFailed, setImgFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgFailed(false);
+  }, [photoDataUrl]);
+
   const safeTheme = BADGE_THEMES[themeIndex] ?? BADGE_THEMES[0];
   const sizeCls = SIZE_CLASSES[size];
 
-  if (photoDataUrl) {
+  if (photoDataUrl && !imgFailed) {
     return (
       <div
         className={`relative rounded-full overflow-hidden shrink-0 border border-[var(--nook-border)] bg-[var(--nook-surface-muted)] ${sizeCls} ${className}`}
@@ -37,6 +43,7 @@ export const Avatar: React.FC<AvatarProps> = ({
           src={photoDataUrl}
           alt={name}
           referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
           className="w-full h-full object-cover"
         />
       </div>
