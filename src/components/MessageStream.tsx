@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   Ban,
   Camera,
   Check,
   CheckCheck,
+  Clock,
   Copy,
   CornerUpLeft,
   Flag,
@@ -16,6 +18,7 @@ import {
   Pause,
   Play,
   Plus,
+  RotateCcw,
   Send,
   Shield,
   Smile,
@@ -38,8 +41,10 @@ import {
   StickerShape,
 } from '../types/nook';
 import {
+  MediaUploadStage,
   compressImageFile,
   formatAudioClock,
+  formatFileSize,
   pickSupportedAudioMimeType,
   prepareAudioBlobForChat,
   prepareVideoFileForChat,
@@ -108,6 +113,21 @@ interface MessageStreamProps {
     imageDataUrl?: string;
   }) => Promise<void>;
   onDeleteCustomSticker: (id: string) => Promise<void>;
+}
+
+interface PendingMediaUpload {
+  id: string;
+  type: 'photo' | 'video';
+  previewUrl: string;
+  isObjectUrl: boolean;
+  fileName: string;
+  fileSizeBytes: number;
+  progress: number;
+  stage: MediaUploadStage | 'failed';
+  errorMessage?: string;
+  replyTo?: ReplyPayload;
+  createdAt: Date;
+  file?: File;
 }
 
 function formatDayLabel(date: Date): string {
@@ -254,6 +274,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   const [streamNotice, setStreamNotice] = useState<string | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [pendingUploads, setPendingUploads] = useState<PendingMediaUpload[]>([]);
   const [composerError, setComposerError] = useState<string | null>(null);
 
   const [stickersOpen, setStickersOpen] = useState(false);
@@ -304,6 +325,9 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   const micHoldingRef = useRef<boolean>(false);
   const replyToRef = useRef<ReplyPayload | null>(null);
   replyToRef.current = replyTo;
+  const uploadAbortMapRef = useRef<Map<string, AbortController>>(new Map());
+  const pendingUploadsRef = useRef<PendingMediaUpload[]>(pendingUploads);
+  pendingUploadsRef.current = pendingUploads;
 
   const canModerate = isGlobalAdmin || (Boolean(roomHostUid) && roomHostUid === currentUid);
 
@@ -520,11 +544,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     if (!searchQuery.trim()) {
       const behavior: ScrollBehavior = hasScrolledInitiallyRef.current ? 'smooth' : 'auto';
       bottomRef.current?.scrollIntoView({ behavior });
-      if (visibleMessages.length > 0) {
+      if (visibleMessages.length > 0 || pendingUploads.length > 0) {
         hasScrolledInitiallyRef.current = true;
       }
     }
-  }, [visibleMessages.length, searchQuery]);
+  }, [visibleMessages.length, pendingUploads.length, searchQuery]);
 
   // Dismiss WhatsApp selection / reaction tray on Escape or outside dropdown click
   useEffect(() => {
@@ -643,6 +667,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         }
       }
       cleanupAudioRecordingResources();
+      uploadAbortMapRef.current.forEach((ctrl) => ctrl.abort());
+      uploadAbortMapRef.current.clear();
+      pendingUploadsRef.current.forEach((u) => {
+        if (u.isObjectUrl) URL.revokeObjectURL(u.previewUrl);
+      });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -869,35 +898,176 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     }
   };
 
+  const removePendingUpload = (uploadId: string) => {
+    const ctrl = uploadAbortMapRef.current.get(uploadId);
+    if (ctrl) {
+      ctrl.abort();
+      uploadAbortMapRef.current.delete(uploadId);
+    }
+    setPendingUploads((prev) => {
+      const target = prev.find((u) => u.id === uploadId);
+      if (target?.isObjectUrl) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((u) => u.id !== uploadId);
+    });
+  };
+
+  const startPendingFileUpload = async (
+    file: File,
+    savedReply?: ReplyPayload,
+    reuseId?: string
+  ) => {
+    const isVideo = file.type.startsWith('video/');
+    const uploadId =
+      reuseId || `upload_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const controller = new AbortController();
+    uploadAbortMapRef.current.set(uploadId, controller);
+
+    if (reuseId) {
+      setPendingUploads((prev) =>
+        prev.map((u) =>
+          u.id === reuseId
+            ? { ...u, progress: 6, stage: 'preparing', errorMessage: undefined }
+            : u
+        )
+      );
+    } else {
+      const previewUrl = URL.createObjectURL(file);
+      const item: PendingMediaUpload = {
+        id: uploadId,
+        type: isVideo ? 'video' : 'photo',
+        previewUrl,
+        isObjectUrl: true,
+        fileName: file.name || (isVideo ? 'video' : 'photo'),
+        fileSizeBytes: file.size,
+        progress: 6,
+        stage: 'preparing',
+        replyTo: savedReply,
+        createdAt: new Date(),
+        file,
+      };
+      setPendingUploads((prev) => [...prev, item]);
+    }
+
+    const updateProgress = (percent: number, stage: MediaUploadStage) => {
+      setPendingUploads((prev) =>
+        prev.map((u) =>
+          u.id === uploadId
+            ? { ...u, progress: Math.max(u.progress, Math.min(98, percent)), stage }
+            : u
+        )
+      );
+    };
+
+    try {
+      if (isVideo) {
+        const { dataUrl, durationSec } = await prepareVideoFileForChat(
+          file,
+          700000,
+          updateProgress,
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
+        updateProgress(92, 'uploading');
+        await onSendMessage({
+          type: 'video',
+          mediaUrl: dataUrl,
+          mediaDurationSec: durationSec,
+          replyTo: savedReply,
+        });
+      } else {
+        const compressed = await compressImageFile(
+          file,
+          720,
+          0.78,
+          350000,
+          updateProgress,
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
+        updateProgress(92, 'uploading');
+        await onSendMessage({
+          type: 'photo',
+          mediaUrl: compressed,
+          replyTo: savedReply,
+        });
+      }
+      uploadAbortMapRef.current.delete(uploadId);
+      setPendingUploads((prev) =>
+        prev.map((u) => (u.id === uploadId ? { ...u, progress: 100, stage: 'uploading' } : u))
+      );
+      window.setTimeout(() => {
+        setPendingUploads((prev) => {
+          const target = prev.find((u) => u.id === uploadId);
+          if (target?.isObjectUrl) URL.revokeObjectURL(target.previewUrl);
+          return prev.filter((u) => u.id !== uploadId);
+        });
+      }, 180);
+    } catch (err) {
+      uploadAbortMapRef.current.delete(uploadId);
+      if (controller.signal.aborted) return;
+      const errMsg = err instanceof Error ? err.message : 'Failed to upload media.';
+      setPendingUploads((prev) =>
+        prev.map((u) =>
+          u.id === uploadId ? { ...u, stage: 'failed', errorMessage: errMsg } : u
+        )
+      );
+    }
+  };
+
+  const handleCameraPhotoSend = async (dataUrl: string) => {
+    if (isCurrentlyMuted) return;
+    const savedReply = replyTo || undefined;
+    setReplyTo(null);
+    setComposerError(null);
+    const uploadId = `upload_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const approxBytes = Math.round((dataUrl.length * 3) / 4);
+    setPendingUploads((prev) => [
+      ...prev,
+      {
+        id: uploadId,
+        type: 'photo',
+        previewUrl: dataUrl,
+        isObjectUrl: false,
+        fileName: 'Camera photo',
+        fileSizeBytes: approxBytes,
+        progress: 60,
+        stage: 'uploading',
+        replyTo: savedReply,
+        createdAt: new Date(),
+      },
+    ]);
+    try {
+      await onSendMessage({
+        type: 'photo',
+        mediaUrl: dataUrl,
+        replyTo: savedReply,
+      });
+      setPendingUploads((prev) =>
+        prev.map((u) => (u.id === uploadId ? { ...u, progress: 100 } : u))
+      );
+      window.setTimeout(() => {
+        setPendingUploads((prev) => prev.filter((u) => u.id !== uploadId));
+      }, 180);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Failed to send photo.';
+      setPendingUploads((prev) =>
+        prev.map((u) =>
+          u.id === uploadId ? { ...u, stage: 'failed', errorMessage: errMsg } : u
+        )
+      );
+    }
+  };
+
   const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || isCurrentlyMuted) return;
     setComposerError(null);
-    setSending(true);
-    try {
-      if (file.type.startsWith('video/')) {
-        const { dataUrl, durationSec } = await prepareVideoFileForChat(file, 700000);
-        await onSendMessage({
-          type: 'video',
-          mediaUrl: dataUrl,
-          mediaDurationSec: durationSec,
-          replyTo: replyTo || undefined,
-        });
-      } else {
-        const compressed = await compressImageFile(file, 720, 0.78, 350000);
-        await onSendMessage({
-          type: 'photo',
-          mediaUrl: compressed,
-          replyTo: replyTo || undefined,
-        });
-      }
-      setReplyTo(null);
-    } catch (err) {
-      setComposerError(err instanceof Error ? err.message : 'Failed to upload media.');
-    } finally {
-      setSending(false);
-    }
+    const savedReply = replyTo || undefined;
+    setReplyTo(null);
+    void startPendingFileUpload(file, savedReply);
   };
 
   const renderMessageContent = (msg: ChatMessage, isSelf: boolean) => {
@@ -1181,7 +1351,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         }}
       >
         <div className="max-w-5xl mx-auto w-full min-h-full flex flex-col justify-end space-y-2">
-        {visibleMessages.length === 0 ? (
+        {visibleMessages.length === 0 && pendingUploads.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto py-10 space-y-4">
             <div className="space-y-1">
               <p className="font-display font-bold text-base">
@@ -1646,6 +1816,180 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
             );
           })
         )}
+
+        {/* WhatsApp-Style Pending Photo/Video Uploading Bubbles in Chat Window */}
+        {pendingUploads.map((upload) => {
+          const isFailed = upload.stage === 'failed';
+          const radius = 22;
+          const circumference = 2 * Math.PI * radius;
+          const dashOffset = circumference * (1 - Math.min(100, Math.max(4, upload.progress)) / 100);
+          const stageLabel =
+            upload.stage === 'preparing'
+              ? `Preparing ${upload.type}…`
+              : upload.stage === 'compressing'
+              ? `Optimizing ${upload.type}…`
+              : upload.stage === 'uploading'
+              ? `Uploading ${upload.type}…`
+              : 'Upload failed';
+          const sizeLabel = formatFileSize(upload.fileSizeBytes);
+
+          return (
+            <div
+              key={upload.id}
+              className="flex items-center justify-end gap-2 sm:gap-2.5 px-1.5 py-1 -mx-1.5"
+            >
+              <div className="max-w-[85%] sm:max-w-[74%] lg:max-w-[68%] flex flex-col items-end">
+                <div className="rounded-2xl rounded-br-md bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] p-1.5 shadow-xs">
+                  {upload.replyTo ? (
+                    <div className="w-full text-left mb-1.5 px-2.5 py-1.5 rounded-xl text-xs border-l-3 border bg-black/15 border-white/20 border-l-white text-white/95">
+                      <p className="font-semibold text-[11px] truncate">
+                        {upload.replyTo.senderName}
+                      </p>
+                      <p className="truncate max-w-[220px]">
+                        {upload.replyTo.text || `[${upload.replyTo.type}]`}
+                      </p>
+                    </div>
+                  ) : null}
+
+                  <div
+                    className={`relative rounded-xl overflow-hidden bg-black flex items-center justify-center border border-black/15 ${
+                      upload.type === 'video'
+                        ? 'w-[250px] sm:w-[340px] lg:w-[380px] aspect-video'
+                        : 'w-[240px] sm:w-[320px] min-h-[180px] max-h-[300px]'
+                    }`}
+                  >
+                    {upload.type === 'video' ? (
+                      <video
+                        src={upload.previewUrl}
+                        preload="metadata"
+                        muted
+                        playsInline
+                        className="w-full h-full object-cover brightness-60"
+                      />
+                    ) : (
+                      <img
+                        src={upload.previewUrl}
+                        alt="Uploading photo preview"
+                        className="w-full max-h-[300px] object-cover brightness-65 blur-[1px]"
+                      />
+                    )}
+
+                    {/* WhatsApp-style centered circular progress / failure overlay */}
+                    <div className="absolute inset-0 bg-black/35 flex flex-col items-center justify-center gap-2 p-3 text-center">
+                      {!isFailed ? (
+                        <>
+                          <div className="relative w-14 h-14 flex items-center justify-center">
+                            <svg
+                              className="w-14 h-14 -rotate-90 drop-shadow"
+                              viewBox="0 0 52 52"
+                              aria-hidden="true"
+                            >
+                              <circle
+                                cx="26"
+                                cy="26"
+                                r={radius}
+                                fill="rgba(0,0,0,0.58)"
+                                stroke="rgba(255,255,255,0.22)"
+                                strokeWidth="3.5"
+                              />
+                              <circle
+                                cx="26"
+                                cy="26"
+                                r={radius}
+                                fill="none"
+                                stroke="#ffffff"
+                                strokeWidth="3.5"
+                                strokeLinecap="round"
+                                strokeDasharray={circumference}
+                                strokeDashoffset={dashOffset}
+                                className="transition-all duration-200"
+                              />
+                            </svg>
+                            <button
+                              type="button"
+                              onClick={() => removePendingUpload(upload.id)}
+                              className="absolute inset-0 flex items-center justify-center text-white hover:scale-110 transition-transform cursor-pointer"
+                              title="Cancel upload"
+                              aria-label="Cancel upload"
+                            >
+                              <X className="w-5 h-5 stroke-[2.5]" />
+                            </button>
+                          </div>
+
+                          <div className="px-2.5 py-1 rounded-full bg-black/70 text-white text-[11px] font-semibold flex items-center gap-1.5 shadow-sm">
+                            <span>{stageLabel}</span>
+                            <span className="font-mono-tabular">{upload.progress}%</span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex flex-col items-center gap-2 max-w-[92%]">
+                          <div className="w-11 h-11 rounded-full bg-red-600/90 text-white flex items-center justify-center shadow-md">
+                            <AlertCircle className="w-5 h-5" />
+                          </div>
+                          <p className="px-2.5 py-1 rounded-xl bg-black/75 text-white text-[11px] leading-snug">
+                            {upload.errorMessage || 'Upload failed.'}
+                          </p>
+                          <div className="flex items-center gap-1.5">
+                            {upload.file ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void startPendingFileUpload(
+                                    upload.file!,
+                                    upload.replyTo,
+                                    upload.id
+                                  )
+                                }
+                                className="px-2.5 py-1 rounded-full bg-white text-neutral-900 text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-neutral-100 cursor-pointer shadow-xs"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                Retry
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => removePendingUpload(upload.id)}
+                              className="px-2.5 py-1 rounded-full bg-black/70 text-white border border-white/25 text-[11px] font-semibold hover:bg-black/85 cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {sizeLabel ? (
+                      <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-full bg-black/70 text-white text-[10px] font-mono-tabular font-semibold">
+                        {upload.type === 'video' ? 'Video' : 'Photo'} · {sizeLabel}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="mt-1 px-1 flex items-center justify-end gap-1.5 text-[10px] font-mono-tabular opacity-85">
+                    <span>
+                      {upload.createdAt.toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                    {isFailed ? (
+                      <span className="inline-flex items-center gap-0.5 text-red-100 font-semibold">
+                        <AlertCircle className="w-3 h-3" />
+                        Failed
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-0.5">
+                        <Clock className="w-3 h-3" />
+                        Uploading…
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
         <div ref={bottomRef} />
         </div>
       </div>
@@ -2046,12 +2390,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         mode="photo"
         onClose={() => setCameraOpen(false)}
         onCapturePhoto={(dataUrl) => {
-          void onSendMessage({
-            type: 'photo',
-            mediaUrl: dataUrl,
-            replyTo: replyTo || undefined,
-          });
-          setReplyTo(null);
+          void handleCameraPhotoSend(dataUrl);
         }}
       />
 

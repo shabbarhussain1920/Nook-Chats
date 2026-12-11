@@ -1,9 +1,24 @@
+export type MediaUploadStage = 'preparing' | 'compressing' | 'uploading';
+export type MediaProgressCallback = (percent: number, stage: MediaUploadStage) => void;
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export async function compressImageFile(
   file: Blob,
   maxDimension: number = 480,
   quality: number = 0.78,
-  maxLength: number = 220000
+  maxLength: number = 220000,
+  onProgress?: MediaProgressCallback,
+  signal?: AbortSignal
 ): Promise<string> {
+  if (signal?.aborted) throw new Error('Upload cancelled.');
+  onProgress?.(12, 'preparing');
+
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -11,12 +26,18 @@ export async function compressImageFile(
     reader.readAsDataURL(file);
   });
 
+  if (signal?.aborted) throw new Error('Upload cancelled.');
+  onProgress?.(38, 'compressing');
+
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
     el.onerror = () => reject(new Error('Invalid image format'));
     el.src = dataUrl;
   });
+
+  if (signal?.aborted) throw new Error('Upload cancelled.');
+  onProgress?.(62, 'compressing');
 
   const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
   const width = Math.max(1, Math.round(img.width * scale));
@@ -35,6 +56,8 @@ export async function compressImageFile(
     q -= 0.1;
     result = canvas.toDataURL('image/jpeg', q);
   }
+  if (signal?.aborted) throw new Error('Upload cancelled.');
+  onProgress?.(82, 'uploading');
   return result;
 }
 
@@ -84,8 +107,11 @@ async function readVideoMetadata(
 
 async function tryTranscodeVideoToSmallBlob(
   file: File,
-  maxSeconds: number = 10
+  maxSeconds: number = 10,
+  onProgress?: MediaProgressCallback,
+  signal?: AbortSignal
 ): Promise<{ blob: Blob; durationSec: number } | null> {
+  if (signal?.aborted) throw new Error('Upload cancelled.');
   if (typeof MediaRecorder === 'undefined') return null;
   const mimeCandidates = ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
   const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m));
@@ -110,6 +136,8 @@ async function tryTranscodeVideoToSmallBlob(
         reject(new Error('Video unsupported'));
       };
     });
+
+    if (signal?.aborted) throw new Error('Upload cancelled.');
 
     const maxDim = 360;
     const vw = video.videoWidth || 360;
@@ -154,6 +182,9 @@ async function tryTranscodeVideoToSmallBlob(
 
     const blob = await new Promise<Blob>((resolve, reject) => {
       let rafId = 0;
+      let lastReportedPct = 15;
+      let cancelled = false;
+
       const stopRecording = () => {
         window.cancelAnimationFrame(rafId);
         if (recorder.state !== 'inactive') {
@@ -161,14 +192,41 @@ async function tryTranscodeVideoToSmallBlob(
         }
         video.pause();
       };
+
+      const onAbort = () => {
+        cancelled = true;
+        stopRecording();
+        reject(new Error('Upload cancelled.'));
+      };
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+
       recorder.onstop = () => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        if (cancelled) return;
         resolve(new Blob(chunks, { type: mimeType.split(';')[0] }));
       };
-      recorder.onerror = () => reject(new Error('Video compression failed'));
+      recorder.onerror = () => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        reject(new Error('Video compression failed'));
+      };
 
       const startedAt = Date.now();
+      onProgress?.(16, 'compressing');
       const draw = () => {
-        if (video.ended || (Date.now() - startedAt) / 1000 >= targetDuration) {
+        if (cancelled) return;
+        const elapsedSec = (Date.now() - startedAt) / 1000;
+        const pct = Math.min(80, Math.max(16, Math.round(16 + (elapsedSec / Math.max(0.5, targetDuration)) * 64)));
+        if (pct > lastReportedPct) {
+          lastReportedPct = pct;
+          onProgress?.(pct, 'compressing');
+        }
+        if (video.ended || elapsedSec >= targetDuration) {
           stopRecording();
           return;
         }
@@ -184,13 +242,15 @@ async function tryTranscodeVideoToSmallBlob(
           rafId = window.requestAnimationFrame(draw);
         })
         .catch(() => {
+          if (signal) signal.removeEventListener('abort', onAbort);
           stopRecording();
           reject(new Error('Could not play video for compression'));
         });
     });
 
     return { blob, durationSec: Math.max(1, Math.round(targetDuration)) };
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) throw err;
     return null;
   } finally {
     URL.revokeObjectURL(objectUrl);
@@ -199,22 +259,34 @@ async function tryTranscodeVideoToSmallBlob(
 
 export async function prepareVideoFileForChat(
   file: File,
-  maxDataUrlLength: number = 700000
+  maxDataUrlLength: number = 700000,
+  onProgress?: MediaProgressCallback,
+  signal?: AbortSignal
 ): Promise<{ dataUrl: string; durationSec: number }> {
+  if (signal?.aborted) throw new Error('Upload cancelled.');
+  onProgress?.(8, 'preparing');
   const meta = await readVideoMetadata(file);
+  if (signal?.aborted) throw new Error('Upload cancelled.');
 
   // Fast native path: fits directly in Firestore document limit (~510KB raw -> ~680KB base64)
   if (file.size <= 515_000) {
+    onProgress?.(45, 'uploading');
     const dataUrl = await readBlobAsDataUrl(file);
+    if (signal?.aborted) throw new Error('Upload cancelled.');
     if (dataUrl.length <= maxDataUrlLength) {
+      onProgress?.(82, 'uploading');
       return { dataUrl, durationSec: meta.durationSec };
     }
   }
 
   // Fallback compression for larger videos (when supported by browser)
-  const compressed = await tryTranscodeVideoToSmallBlob(file, 10);
+  onProgress?.(14, 'compressing');
+  const compressed = await tryTranscodeVideoToSmallBlob(file, 10, onProgress, signal);
+  if (signal?.aborted) throw new Error('Upload cancelled.');
   if (compressed && compressed.blob.size > 0 && compressed.blob.size <= 520_000) {
+    onProgress?.(84, 'uploading');
     const dataUrl = await readBlobAsDataUrl(compressed.blob);
+    if (signal?.aborted) throw new Error('Upload cancelled.');
     if (dataUrl.length <= maxDataUrlLength) {
       return { dataUrl, durationSec: compressed.durationSec };
     }

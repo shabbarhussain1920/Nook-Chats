@@ -89,15 +89,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   };
 
   return (
-    <div className="min-h-dvh w-full flex flex-col justify-center px-3 sm:px-6 py-2.5 sm:py-4 overflow-y-auto nook-scroll">
+    <div className="h-dvh max-h-dvh w-full flex flex-col justify-center px-3 sm:px-6 py-2 sm:py-3 overflow-hidden [@media(max-height:500px)]:overflow-y-auto nook-scroll">
       {/* Main Single-Viewport Center Stack (Zero Scroll) */}
-      <main className="w-full max-w-3xl mx-auto flex flex-col gap-2 sm:gap-3 my-auto">
+      <main className="w-full max-w-3xl mx-auto h-full md:h-auto flex flex-col justify-center gap-1.5 sm:gap-2.5">
         {/* Prominent Centered Brand Header + Top-Right Mode Toggle */}
-        <header className="relative w-full flex flex-col items-center text-center pt-0.5">
+        <header className="shrink-0 relative w-full flex flex-col items-center text-center">
           <button
             type="button"
             onClick={onToggleDark}
-            className="absolute right-0 top-0 h-8 px-2.5 rounded-full flex items-center justify-center gap-1 bg-[var(--nook-surface)] border border-[var(--nook-border)] text-[11px] sm:text-xs font-semibold text-[var(--nook-text)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer shrink-0"
+            className="absolute right-0 top-0 h-7 sm:h-8 px-2 sm:px-2.5 rounded-full flex items-center justify-center gap-1 bg-[var(--nook-surface)] border border-[var(--nook-border)] text-[11px] sm:text-xs font-semibold text-[var(--nook-text)] hover:bg-[var(--nook-surface-muted)] transition-colors cursor-pointer shrink-0"
             aria-label={isDark ? 'Switch to normal (light) mode' : 'Switch to dark mode'}
             title={isDark ? 'Switch to normal mode' : 'Switch to dark mode'}
           >
@@ -107,61 +107,59 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
           <div className="inline-flex items-center justify-center gap-2 sm:gap-2.5">
             <span
-              className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full shrink-0 shadow-xs"
+              className="w-3 h-3 sm:w-4 sm:h-4 rounded-full shrink-0 shadow-xs"
               style={{ backgroundColor: BADGE_THEMES[themeIndex]?.swatch || '#C85A32' }}
               aria-hidden="true"
             />
-            <h1 className="font-display font-black text-4xl sm:text-5xl tracking-tight leading-none text-[var(--nook-text)]">
+            <h1 className="font-display font-black text-3xl sm:text-5xl tracking-tight leading-none text-[var(--nook-text)]">
               Nook
             </h1>
           </div>
-          <p className="mt-1 text-sm sm:text-base font-semibold text-[var(--nook-text-muted)] tracking-tight">
+          <p className="mt-0.5 sm:mt-1 text-xs sm:text-base font-semibold text-[var(--nook-text-muted)] tracking-tight">
             Lightweight community rooms
           </p>
         </header>
 
-        {/* Compact Hero Illustration Card */}
-        <div className="w-full rounded-2xl sm:rounded-3xl overflow-hidden border border-[var(--nook-border)] bg-[var(--nook-surface)] shadow-xs">
-          <div className="relative w-full h-[52px] sm:h-[96px] bg-[#FAF5EE]">
-            {!heroImgFailed ? (
-              <img
-                src="/src/assets/images/nook_hero_bubbles_1796411323091.jpg"
-                alt="Overlapping warm editorial speech bubbles representing friendly Nook community rooms"
-                referrerPolicy="no-referrer"
-                onError={() => setHeroImgFailed(true)}
-                className="w-full h-full object-cover object-center"
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center bg-[var(--nook-primary-soft)]">
-                <span className="font-display font-bold text-base text-[var(--nook-primary)]">Nook Community Spaces</span>
-              </div>
-            )}
-          </div>
+        {/* Flex-Sizing Hero Illustration Card (adapts cleanly to keep zero scroll) */}
+        <div className="w-full flex-1 min-h-[72px] max-h-[144px] sm:max-h-[172px] md:flex-none md:h-[184px] rounded-2xl sm:rounded-3xl overflow-hidden border border-[var(--nook-border)] bg-[#FAF6EE] shadow-xs flex items-end justify-center">
+          {!heroImgFailed ? (
+            <img
+              src="/src/assets/images/nook_community_friends_1797031259881.jpg"
+              alt="Five friends standing together under floating warm speech bubbles representing Nook chat rooms and communities"
+              referrerPolicy="no-referrer"
+              onError={() => setHeroImgFailed(true)}
+              className="w-full h-full object-contain object-bottom [mask-image:linear-gradient(to_right,transparent,black_6%,black_94%,transparent)]"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center bg-[var(--nook-primary-soft)]">
+              <span className="font-display font-bold text-base text-[var(--nook-primary)]">Nook Community Spaces</span>
+            </div>
+          )}
         </div>
 
         {authError ? (
-          <div className="rounded-xl px-3 py-2 bg-red-500/10 border border-red-500/25 text-xs text-red-700 dark:text-red-300 leading-snug">
+          <div className="shrink-0 rounded-xl px-2.5 py-1.5 bg-red-500/10 border border-red-500/25 text-[11px] sm:text-xs text-red-700 dark:text-red-300 leading-snug">
             {authError}
           </div>
         ) : null}
 
         {/* Two Separate Compact Boxes with Clear OR Divider */}
-        <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-2 sm:gap-3 items-stretch">
+        <div className="shrink-0 grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-1.5 sm:gap-3 items-stretch">
           {/* Box 1: Join as a Guest */}
-          <section className="w-full rounded-2xl sm:rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] p-3 sm:p-4 shadow-xs flex flex-col justify-between gap-2.5">
-            <div className="space-y-2">
+          <section className="w-full rounded-2xl sm:rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] p-2.5 sm:p-4 shadow-xs flex flex-col justify-between gap-1.5 sm:gap-2.5">
+            <div className="space-y-1.5 sm:space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display font-bold text-sm sm:text-base text-[var(--nook-text)]">
+                <h2 className="font-display font-bold text-sm sm:text-base text-[var(--nook-text)] leading-tight">
                   Join as a Guest
                 </h2>
-                <span className="text-[11px] text-[var(--nook-text-muted)]">
+                <span className="text-[10.5px] sm:text-[11px] text-[var(--nook-text-muted)]">
                   {BADGE_THEMES[themeIndex]?.name} badge
                 </span>
               </div>
 
               {/* Avatar + Guest Name input combined on one clean row */}
-              <div className="space-y-1">
-                <div className="relative flex items-center gap-2.5">
+              <div className="space-y-0.5">
+                <div className="relative flex items-center gap-2 sm:gap-2.5">
                   <div className="relative shrink-0">
                     <button
                       type="button"
@@ -176,8 +174,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                         themeIndex={themeIndex}
                         photoDataUrl={photoDataUrl}
                         size="md"
+                        className="w-9 h-9 sm:w-10 sm:h-10"
                       />
-                      <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-2 border-[var(--nook-surface)] flex items-center justify-center shadow-xs group-hover:scale-110 transition-transform">
+                      <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] border-2 border-[var(--nook-surface)] flex items-center justify-center shadow-xs group-hover:scale-110 transition-transform">
                         <Camera className="w-2.5 h-2.5" />
                       </span>
                     </button>
@@ -257,7 +256,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                         if (nameError) setNameError(null);
                       }}
                       placeholder="Enter Guest Name (2–24 chars)"
-                      className={`w-full h-10 px-3 rounded-xl bg-[var(--nook-surface-muted)] border text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] ${
+                      className={`w-full h-9 sm:h-10 px-3 rounded-xl bg-[var(--nook-surface-muted)] border text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--nook-primary)] ${
                         nameError ? 'border-red-500/70' : 'border-[var(--nook-border)]'
                       }`}
                     />
@@ -272,12 +271,12 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                   />
                 </div>
                 {nameError ? (
-                  <p className="text-[11px] text-red-600 dark:text-red-400 px-0.5">{nameError}</p>
+                  <p className="text-[10.5px] text-red-600 dark:text-red-400 px-0.5 leading-tight">{nameError}</p>
                 ) : null}
               </div>
 
               {/* Compact Badge Color Swatches */}
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 sm:gap-1.5">
                 {BADGE_THEMES.map((theme) => {
                   const active = themeIndex === theme.index;
                   return (
@@ -285,7 +284,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                       key={theme.index}
                       type="button"
                       onClick={() => setThemeIndex(theme.index)}
-                      className={`flex-1 h-7 rounded-lg flex items-center justify-center border transition-transform cursor-pointer ${
+                      className={`flex-1 h-6 sm:h-7 rounded-lg flex items-center justify-center border transition-transform cursor-pointer ${
                         active
                           ? 'border-[var(--nook-text)] bg-[var(--nook-surface-muted)]'
                           : 'border-transparent hover:bg-[var(--nook-surface-muted)]'
@@ -295,7 +294,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                       aria-pressed={active}
                     >
                       <span
-                        className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full border-2 ${
+                        className={`w-3.5 h-3.5 sm:w-5 sm:h-5 rounded-full border-2 ${
                           active ? 'border-white dark:border-neutral-900 ring-2 ring-[var(--nook-text)]' : 'border-white/70'
                         }`}
                         style={{ backgroundColor: theme.swatch }}
@@ -308,27 +307,27 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
             <div className="space-y-1.5">
               {/* Written 24-hour Guest auto-reset & immediate logout deletion notice */}
-              <p className="text-[11px] leading-snug text-[var(--nook-text-muted)]">
+              <p className="text-[10.5px] sm:text-[11px] leading-tight sm:leading-snug text-[var(--nook-text-muted)]">
                 Joining as a Guest resets your Guest Name and auto-deletes all session data immediately on logout or after 24 hours.
               </p>
 
               {/* 13+ Consent Checkbox inside Guest Box (above button, not below cards) */}
               <div className="flex items-center justify-between gap-2">
-                <label className="flex items-center gap-2 text-[11px] text-[var(--nook-text-muted)] cursor-pointer select-none min-w-0">
+                <label className="flex items-center gap-1.5 sm:gap-2 text-[10.5px] sm:text-[11px] text-[var(--nook-text-muted)] cursor-pointer select-none min-w-0">
                   <input
                     type="checkbox"
                     checked={consentChecked}
                     onChange={(e) => setConsentChecked(e.target.checked)}
                     className="w-3.5 h-3.5 rounded accent-[var(--nook-primary)] shrink-0 cursor-pointer"
                   />
-                  <span className="leading-tight">
+                  <span className="leading-tight truncate">
                     I&apos;m 13+ &amp; agree to Terms, Rules &amp; Privacy.
                   </span>
                 </label>
                 <button
                   type="button"
                   onClick={onOpenLegal}
-                  className="text-[11px] font-semibold text-[var(--nook-primary)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                  className="text-[10.5px] sm:text-[11px] font-semibold text-[var(--nook-primary)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Terms
                 </button>
@@ -338,7 +337,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 type="button"
                 disabled={authLoading !== null}
                 onClick={() => handleActionClick('guest')}
-                className="w-full h-10 px-4 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-sm font-semibold hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer whitespace-nowrap"
+                className="w-full h-9 sm:h-10 px-4 rounded-xl bg-[var(--nook-primary)] text-[var(--nook-primary-fg)] text-xs sm:text-sm font-semibold hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer whitespace-nowrap"
               >
                 {authLoading === 'guest' ? 'Joining…' : 'Join as a Guest'}
               </button>
@@ -346,21 +345,21 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           </section>
 
           {/* Clear OR Divider (Horizontal on Mobile, Vertical on Desktop) */}
-          <div className="flex md:flex-col items-center justify-center gap-2.5 px-2 md:px-0.5" aria-hidden="true">
+          <div className="flex md:flex-col items-center justify-center gap-2 px-2 md:px-0.5" aria-hidden="true">
             <span className="flex-1 h-px md:h-auto md:w-px bg-[var(--nook-border)]" />
-            <span className="px-2 py-0.5 rounded-md bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-[11px] font-display font-extrabold tracking-widest text-[var(--nook-text-muted)] uppercase shrink-0">
+            <span className="px-2 py-0.5 rounded-md bg-[var(--nook-surface-muted)] border border-[var(--nook-border)] text-[10px] sm:text-[11px] font-display font-extrabold tracking-widest text-[var(--nook-text-muted)] uppercase shrink-0">
               OR
             </span>
             <span className="flex-1 h-px md:h-auto md:w-px bg-[var(--nook-border)]" />
           </div>
 
           {/* Box 2: Register with Google */}
-          <section className="w-full rounded-2xl sm:rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] p-3 sm:p-4 shadow-xs flex flex-col justify-between gap-2.5">
-            <div className="space-y-1.5">
-              <h2 className="font-display font-bold text-sm sm:text-base text-[var(--nook-text)]">
+          <section className="w-full rounded-2xl sm:rounded-3xl bg-[var(--nook-surface)] border border-[var(--nook-border)] p-2.5 sm:p-4 shadow-xs flex flex-col justify-between gap-1.5 sm:gap-2.5">
+            <div className="space-y-1 sm:space-y-1.5">
+              <h2 className="font-display font-bold text-sm sm:text-base text-[var(--nook-text)] leading-tight">
                 Register with Google
               </h2>
-              <p className="text-[11px] sm:text-xs text-[var(--nook-text-muted)] leading-snug">
+              <p className="text-[11px] sm:text-xs text-[var(--nook-text-muted)] leading-tight sm:leading-snug">
                 Sign in instantly with Google. Customize your name, photo, unique Nook ID &amp; status anytime in Profile.{' '}
                 <span className="text-[var(--nook-text)] font-medium">Email is never shown in chat.</span>
               </p>
@@ -370,7 +369,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               type="button"
               disabled={authLoading !== null}
               onClick={() => handleActionClick('google')}
-              className="w-full h-10 px-4 rounded-xl bg-white text-[#1f1f1f] border border-neutral-300 dark:border-white/25 hover:bg-neutral-100 active:scale-[0.99] disabled:opacity-60 transition-all shadow-xs cursor-pointer whitespace-nowrap flex items-center justify-center gap-2.5 text-sm font-semibold"
+              className="w-full h-9 sm:h-10 px-4 rounded-xl bg-white text-[#1f1f1f] border border-neutral-300 dark:border-white/25 hover:bg-neutral-100 active:scale-[0.99] disabled:opacity-60 transition-all shadow-xs cursor-pointer whitespace-nowrap flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold"
             >
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                 <path
